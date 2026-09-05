@@ -21,7 +21,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.7.2"          # kept in lockstep with core/VERSION
+__version__ = "0.8.0"          # kept in lockstep with core/VERSION
 
 MANIFEST = ".harness/manifest.json"
 CONFIG = "harness.yaml"
@@ -86,6 +86,21 @@ def last_line(text: str) -> str:
 
 def sha256(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def scalar(value: str) -> str:
+    """A frontmatter value as a YAML-safe scalar. Descriptions are prose: they carry
+    colons, quotes and dashes, any of which turns an unquoted scalar into a parse error
+    (or, worse, a different value) in the very file the runtime reads to match a skill."""
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def require(meta: dict, keys: tuple[str, ...], where: str) -> None:
+    """A core file missing a frontmatter key is a bug in the core, not in the repo being
+    compiled — say which file, instead of raising a KeyError from the middle of a loop."""
+    missing = [k for k in keys if not meta.get(k)]
+    if missing:
+        fail(f"{where}: missing frontmatter key(s): {', '.join(missing)}")
 
 
 def split_frontmatter(text: str) -> tuple[dict, str]:
@@ -323,6 +338,7 @@ toggles:
 
 hooks:                       # Claude Code hooks (deterministic enforcement)
   protect_compiled: true     # block hand-edits to compiled artifacts + raw .drawio
+  check_conventions: true    # after a write: TODO without an item id, disabled test
   session_context: true      # inject gate reminder + core-drift warning at session start
   stop_test_gate: false      # OPT-IN: block finishing while fast tests fail on a dirty tree
 
@@ -379,7 +395,90 @@ def read_dir(d: Path) -> dict[str, str]:
     return {p.name: p.read_text() for p in sorted(d.glob("*.md"))}
 
 
-def compile_claude_code(harness_root: Path, repo: Path, cfg: dict) -> list[Path]:
+# ---------------------------------------------------------------- claude code hooks
+
+# (harness.yaml key, default, event, script, matcher). One row per deterministic guard.
+HOOK_SPECS = [
+    ("protect_compiled",  True,  "PreToolUse",   "protect-compiled.sh", "Edit|Write|MultiEdit"),
+    ("check_conventions", True,  "PostToolUse",  "check-conventions.sh", "Edit|Write|MultiEdit"),
+    ("session_context",   True,  "SessionStart", "session-context.sh",  None),
+    ("stop_test_gate",    False, "Stop",         "stop-test-gate.sh",   None),
+]
+HOOK_DIR = ".claude/harness/hooks/"
+
+
+def hook_command(script: str) -> str:
+    return f'bash "$CLAUDE_PROJECT_DIR"/{HOOK_DIR}{script}'
+
+
+def wanted_hooks(hooks_cfg: dict) -> list[tuple[str, str, str | None]]:
+    return [(event, script, matcher)
+            for key, default, event, script, matcher in HOOK_SPECS
+            if hooks_cfg.get(key, default)]
+
+
+def is_harness_hook(entry: dict) -> bool:
+    return any(HOOK_DIR in str(h.get("command", ""))
+               for h in (entry.get("hooks") or []) if isinstance(h, dict))
+
+
+def merge_settings(existing: dict, settings_hooks: dict) -> dict:
+    """Harness owns its own hook entries inside .claude/settings.json and nothing else.
+    Same doctrine as lefthook.yml: the repo's `permissions`, `env` and its own hooks are
+    left alone, while every entry pointing at .claude/harness/hooks/ is replaced by what
+    this config generates — so a guard turned off in harness.yaml actually disappears."""
+    out = dict(existing)
+    hooks = {k: list(v) if isinstance(v, list) else v
+             for k, v in (existing.get("hooks") or {}).items()}
+    # Deterministic order — set iteration over strings varies between processes, and a
+    # file whose key order changes on every run is a file that shows up in every diff.
+    events = list(hooks) + [e for e in dict.fromkeys(s[2] for s in HOOK_SPECS)
+                            if e not in hooks]
+    for event in events:
+        kept = [e for e in (hooks.get(event) or [])
+                if not (isinstance(e, dict) and is_harness_hook(e))]
+        merged = kept + settings_hooks.get(event, [])
+        if merged:
+            hooks[event] = merged
+        else:
+            hooks.pop(event, None)   # nothing left: don't leave an empty event behind
+    if hooks:
+        out["hooks"] = hooks
+    else:
+        out.pop("hooks", None)
+    return out
+
+
+def sync_settings(repo: Path, settings_hooks: dict) -> list[str]:
+    """Write the merged settings.json. Deliberately NOT a compiled artifact: the file is
+    co-owned, so hashing it into the manifest would report every permission the repo adds
+    as drift."""
+    p = repo / ".claude/settings.json"
+    existing: dict = {}
+    if p.exists():
+        try:
+            loaded = json.loads(p.read_text())
+            existing = loaded if isinstance(loaded, dict) else {}
+        except json.JSONDecodeError as e:
+            side = repo / ".claude/harness/settings-hooks.json"
+            side.parent.mkdir(parents=True, exist_ok=True)
+            side.write_text(json.dumps({"hooks": settings_hooks}, indent=2) + "\n")
+            return [f"  [warn] .claude/settings.json is not valid JSON ({e.msg} at line "
+                    f"{e.lineno}) — left untouched; harness hooks written to "
+                    f"{side.relative_to(repo)}, merge them by hand"]
+    merged = merge_settings(existing, settings_hooks)
+    payload = json.dumps(merged, indent=2) + "\n"
+    if p.exists() and p.read_text() == payload:
+        return []
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(payload)
+    names = sorted({e["hooks"][0]["command"].rsplit("/", 1)[-1]
+                    for entries in settings_hooks.values() for e in entries})
+    return [f"  hooks: {', '.join(names) if names else 'none (all disabled)'}"]
+
+
+def compile_claude_code(harness_root: Path, repo: Path,
+                        cfg: dict) -> tuple[list[Path], list[str]]:
     core = harness_root / "core"
     out: list[Path] = []
 
@@ -390,9 +489,8 @@ def compile_claude_code(harness_root: Path, repo: Path, cfg: dict) -> list[Path]
         out.append(p)
 
     # -- support files the agents read at runtime
-    for sub in ["rules", "workflows"]:
-        for name, text in read_dir(core / sub).items():
-            write(f".claude/harness/{sub}/{name}", text)
+    for name, text in read_dir(core / "workflows").items():
+        write(f".claude/harness/workflows/{name}", text)
     for tsub in ["issues", "architecture", "toggles"]:
         for p in sorted((core / "templates" / tsub).glob("*")):
             write(f".claude/harness/templates/{tsub}/{p.name}", p.read_text())
@@ -413,9 +511,38 @@ def compile_claude_code(harness_root: Path, repo: Path, cfg: dict) -> list[Path]
           (harness_root / "providers" / "interface.md").read_text()
           + "\n\n---\n\n" + adapter.read_text())
 
-    # overrides appended after core rules
+    # -- skills: one per rule. A rule is on-demand expertise, so it compiles to a skill
+    # the runtime can match by `description` instead of prose the agent must remember to
+    # read. Subagents still get the explicit path in their preamble, so a rule reaches
+    # them whether or not skill matching is available in that context — one file, two
+    # ways in, no second copy of the text.
     ovr_dir = repo / ".harness/overrides/rules"
-    overrides = sorted(ovr_dir.glob("*.md")) if ovr_dir.is_dir() else []
+    overrides = {p.stem: p for p in sorted(ovr_dir.glob("*.md"))} if ovr_dir.is_dir() else {}
+    used_overrides: set[str] = set()
+
+    compiled_rules = {}
+    for name, text in read_dir(core / "rules").items():
+        meta, body = split_frontmatter(text)
+        rule = meta.get("rule") or Path(name).stem
+        desc = meta.get("description")
+        if not desc:
+            fail(f"core/rules/{name} has no `description:` — a skill cannot be matched "
+                 "without one")
+        body = body.strip() + "\n"
+        ovr = overrides.get(rule)
+        if ovr:                     # repo override appended after the core text: it wins
+            used_overrides.add(rule)
+            body += ("\n## Repo overrides (win over everything above)\n\n"
+                     f"Source: `.harness/overrides/rules/{ovr.name}`\n\n"
+                     + ovr.read_text().strip() + "\n")
+        rel = f".claude/skills/harness-{rule}/SKILL.md"
+        write(rel, f"---\nname: harness-{rule}\ndescription: {scalar(desc)}\n---\n\n"
+              + body)
+        compiled_rules[rule] = rel
+
+    # An override with no rule of the same name has nothing to be appended to; it is
+    # still repo policy, so agents get pointed at it rather than silently losing it.
+    loose_overrides = [p for stem, p in overrides.items() if stem not in used_overrides]
 
     def agent_preamble(meta: dict) -> str:
         rules = meta.get("rules", [])
@@ -423,12 +550,17 @@ def compile_claude_code(harness_root: Path, repo: Path, cfg: dict) -> list[Path]
                  f"- Repo config: `harness.yaml` (provider: {kind})",
                  "- Provider recipes: `.claude/harness/provider.md`",
                  "- Workflow: `.claude/harness/workflows/development-cycle.md`"]
+        unknown = [r for r in rules if r not in compiled_rules]
+        if unknown:                 # a typo here would silently ship an unruled agent
+            fail(f"agent '{meta.get('name')}' lists unknown rule(s): "
+                 f"{', '.join(unknown)} (known: {', '.join(sorted(compiled_rules))})")
         if rules:
             lines.append("- Read and obey these rules before acting: "
-                         + ", ".join(f"`.claude/harness/rules/{r}.md`" for r in rules))
-        if overrides:
+                         + ", ".join(f"`{compiled_rules[r]}`" for r in rules))
+        if loose_overrides:
             lines.append("- Repo overrides (win over core rules): "
-                         + ", ".join(f"`.harness/overrides/rules/{p.name}`" for p in overrides))
+                         + ", ".join(f"`.harness/overrides/rules/{p.name}`"
+                                     for p in loose_overrides))
         lines.append("- Templates: `.claude/harness/templates/`")
         return "\n".join(lines) + "\n"
 
@@ -436,6 +568,7 @@ def compile_claude_code(harness_root: Path, repo: Path, cfg: dict) -> list[Path]
     stacks_cfg = cfg.get("stacks") or ["javascript"]
     for name, text in read_dir(core / "agents").items():
         meta, body = split_frontmatter(text)
+        require(meta, ("name", "description"), f"core/agents/{name}")
         if meta.get("compile") == "per-stack":
             tmpl_meta, tmpl_body = meta, body
             for stack in stacks_cfg:
@@ -443,25 +576,27 @@ def compile_claude_code(harness_root: Path, repo: Path, cfg: dict) -> list[Path]
                 if not sf.exists():
                     fail(f"unknown stack in harness.yaml: {stack}")
                 smeta, sbody = split_frontmatter(sf.read_text())
+                require(smeta, ("stack-id", "stack-name"), f"core/stacks/{stack}.md")
                 rendered = (tmpl_body
                             .replace("{{STACK_ID}}", smeta["stack-id"])
                             .replace("{{STACK_NAME}}", smeta["stack-name"])
                             .replace("{{STACK_BLOCK}}", sbody.strip()))
                 agent_name = f"engineer-{smeta['stack-id']}"
                 desc = tmpl_meta["description"].replace("{{STACK_NAME}}", smeta["stack-name"])
-                fm = f"---\nname: {agent_name}\ndescription: {desc}\n---\n"
+                fm = f"---\nname: {agent_name}\ndescription: {scalar(desc)}\n---\n"
                 write(f".claude/agents/{agent_name}.md",
                       fm + agent_preamble(tmpl_meta) + rendered)
         else:
-            fm = f"---\nname: {meta['name']}\ndescription: {meta['description']}\n---\n"
+            fm = f"---\nname: {meta['name']}\ndescription: {scalar(meta['description'])}\n---\n"
             write(f".claude/agents/{meta['name']}.md", fm + agent_preamble(meta) + body)
 
     # -- commands
     for name, text in read_dir(core / "commands").items():
         meta, body = split_frontmatter(text)
-        fm_lines = [f"description: {meta['description']}"]
+        require(meta, ("name", "description"), f"core/commands/{name}")
+        fm_lines = [f"description: {scalar(meta['description'])}"]
         if meta.get("argument-hint"):
-            fm_lines.append(f"argument-hint: \"{meta['argument-hint']}\"")
+            fm_lines.append(f"argument-hint: {scalar(meta['argument-hint'])}")
         write(f".claude/commands/{meta['name']}.md",
               "---\n" + "\n".join(fm_lines) + "\n---\n" + body)
 
@@ -473,29 +608,13 @@ def compile_claude_code(harness_root: Path, repo: Path, cfg: dict) -> list[Path]
         (repo / f".claude/harness/hooks/{p.name}").chmod(0o755)
 
     settings_hooks: dict = {}
-    def hook_entry(script: str, matcher: str | None = None) -> dict:
-        e: dict = {"hooks": [{"type": "command",
-                              "command": f"bash \"$CLAUDE_PROJECT_DIR\"/.claude/harness/hooks/{script}"}]}
+    for event, script, matcher in wanted_hooks(hooks_cfg):
+        e: dict = {"hooks": [{"type": "command", "command": hook_command(script)}]}
         if matcher:
             e["matcher"] = matcher
-        return e
+        settings_hooks.setdefault(event, []).append(e)
 
-    if hooks_cfg.get("protect_compiled", True):
-        settings_hooks["PreToolUse"] = [hook_entry("protect-compiled.sh", "Edit|Write|MultiEdit")]
-    if hooks_cfg.get("session_context", True):
-        settings_hooks["SessionStart"] = [hook_entry("session-context.sh")]
-    if hooks_cfg.get("stop_test_gate", False):
-        settings_hooks["Stop"] = [hook_entry("stop-test-gate.sh")]
-
-    settings_payload = json.dumps(
-        {"_managed_by": "harness", "hooks": settings_hooks}, indent=2) + "\n"
-    settings_path = repo / ".claude/settings.json"
-    if settings_path.exists() and '"_managed_by": "harness"' not in settings_path.read_text():
-        write(".claude/harness/settings-hooks.json", settings_payload)
-        print("note: .claude/settings.json exists and is not harness-managed — "
-              "merge .claude/harness/settings-hooks.json into it by hand.")
-    else:
-        write(".claude/settings.json", settings_payload)
+    settings_report = sync_settings(repo, settings_hooks)
 
     # -- CLAUDE.md
     write("CLAUDE.md", render_claude_md(harness_root, cfg, kind, stacks_cfg))
@@ -511,7 +630,7 @@ def compile_claude_code(harness_root: Path, repo: Path, cfg: dict) -> list[Path]
             fmt=q(cmds.get("format", "echo no format configured")),
             test=q(cmds.get("test_fast", "echo no fast tests configured")),
             scan=scan))
-    return out
+    return out, settings_report
 
 
 def render_claude_md(harness_root: Path, cfg: dict, kind: str, stacks: list) -> str:
@@ -519,8 +638,9 @@ def render_claude_md(harness_root: Path, cfg: dict, kind: str, stacks: list) -> 
     return f"""# Harness-managed repository
 
 Compiled by harness v{core_version(harness_root)} — DO NOT edit `.claude/harness/**`,
-`.claude/agents/**` or `.claude/commands/**` by hand; edit the harness core and run
-`harness update`. Repo-local rules go in `.harness/overrides/rules/`.
+`.claude/agents/**`, `.claude/commands/**` or `.claude/skills/harness-*/**` by hand;
+edit the harness core and run `harness update`. Repo-local rules go in
+`.harness/overrides/rules/<rule>.md`, which is appended to that rule's skill and wins.
 
 ## This repo
 
@@ -549,6 +669,12 @@ Compiled by harness v{core_version(harness_root)} — DO NOT edit `.claude/harne
 
 `/issue` `/triage` `/dev` `/review` `/qa` `/adr` `/haiku` `/c4` `/solution-diagram`
 `/pipeline` — each maps to an agent in `.claude/agents/`.
+
+## Rules
+
+Each discipline is a skill in `.claude/skills/harness-<rule>/` — loaded on demand, by
+description, instead of sitting in this file. The agents that must obey a rule are also
+pointed at its file explicitly, so it reaches them either way.
 
 Provider recipes for all upstream operations: `.claude/harness/provider.md`.
 """
@@ -580,6 +706,18 @@ pre-push:
 # generated. lefthook.yml is deliberately NOT here: harness creates it once and the repo
 # owns it from then on.
 COMPILED_ROOTS = (".claude/", "CLAUDE.md")
+# Lives under .claude/ but is co-owned with the repo (sync_settings merges into it), so
+# it is not compile output even though older manifests recorded it as such. Without this
+# exclusion, upgrading from a version that wrote it wholesale deletes the repo's hooks.
+PRUNE_EXCLUDE = {".claude/settings.json"}
+
+
+def override_hashes(repo: Path) -> dict[str, str]:
+    """An override is compiled INTO its rule's skill, so editing one changes nothing until
+    the next `harness update` — the same trap as an out-of-date core, and just as silent.
+    Recording them lets `doctor` say so."""
+    d = repo / ".harness/overrides/rules"
+    return {p.name: sha256(p) for p in sorted(d.glob("*.md"))} if d.is_dir() else {}
 
 
 def prune_orphans(repo: Path, before: dict, after: list[Path]) -> list[str]:
@@ -588,11 +726,18 @@ def prune_orphans(repo: Path, before: dict, after: list[Path]) -> list[str]:
     Code keeps routing to an agent for a stack the repo does not have."""
     keep = {str(p.relative_to(repo)) for p in after}
     gone = [rel for rel in before
-            if rel not in keep and rel.startswith(COMPILED_ROOTS)]
+            if rel not in keep and rel.startswith(COMPILED_ROOTS)
+            and rel not in PRUNE_EXCLUDE]
     for rel in gone:
         f = repo / rel
         if f.is_file():
             f.unlink()
+    # A rule dropped from the core leaves `.claude/skills/harness-<rule>/` behind, and an
+    # empty skill directory is indistinguishable from a broken one. Deepest first, so a
+    # nested tree collapses in one pass; rmdir only ever removes what is already empty.
+    for d in sorted((repo / ".claude").rglob("*"), key=lambda p: len(p.parts), reverse=True):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
     return sorted(gone)
 
 
@@ -864,7 +1009,7 @@ def cmd_install(args: argparse.Namespace) -> None:
     if stack_report:
         cfg = load_config(repo)
 
-    files = compile_claude_code(harness_root, repo, cfg)
+    files, settings_report = compile_claude_code(harness_root, repo, cfg)
     # both before the manifest is hashed, or a rewritten file reads as drifted
     pruned = prune_orphans(repo, prev.get("files") or {}, files)
     report = propagate_commands(repo, cfg, prev.get("commands"))
@@ -879,6 +1024,7 @@ def cmd_install(args: argparse.Namespace) -> None:
         "compiled_at": date.today().isoformat(),
         "commands": recorded_commands(cfg),
         "stack_commands": stack_cmds,
+        "overrides": override_hashes(repo),
         "files": {str(p.relative_to(repo)): sha256(p) for p in files},
     }
     mpath.parent.mkdir(parents=True, exist_ok=True)
@@ -902,6 +1048,9 @@ def cmd_install(args: argparse.Namespace) -> None:
     if lh_report:
         print("synced lefthook.yml with harness.yaml:")
         print("\n".join(lh_report))
+    if settings_report:
+        print("synced .claude/settings.json (harness owns only its own hook entries):")
+        print("\n".join(settings_report))
     if shutil.which("lefthook"):
         subprocess.run(["lefthook", "install"], cwd=repo, check=False)
     else:
@@ -1053,14 +1202,57 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     # manifest drift
     mpath = repo / MANIFEST
     if check(mpath.exists(), "compiled manifest present"):
-        manifest = json.loads(mpath.read_text())
-        drift = [rel for rel, h in manifest["files"].items()
+        try:
+            manifest = json.loads(mpath.read_text())
+        except json.JSONDecodeError as e:
+            manifest = {}
+            failures += not check(False, "manifest parses", str(e))
+        drift = [rel for rel, h in (manifest.get("files") or {}).items()
                  if not (repo / rel).exists() or sha256(repo / rel) != h]
         failures += not check(not drift, "compiled artifacts unmodified",
                               f"{len(drift)} drifted (hand-edited?): "
                               + ", ".join(drift[:5]) if drift else "")
     else:
         failures += 1
+
+    # An override edited after the last install is not in the skill the agents read.
+    if mpath.exists() and "overrides" in (manifest or {}):
+        now, then = override_hashes(repo), manifest["overrides"]
+        stale = sorted(set(now) ^ set(then)) + \
+            sorted(k for k in now.keys() & then.keys() if now[k] != then[k])
+        failures += not check(not stale, "rule overrides compiled",
+                              ", ".join(stale) + " changed since the last compile → run "
+                              "`harness update`" if stale else "")
+
+    # Hooks are the only enforcement the agent cannot talk its way out of, and they live
+    # in a file harness co-owns — a bad hand-merge silently removes the guard while
+    # harness.yaml still claims it is on. Nothing else would notice.
+    hooks_cfg = cfg.get("hooks") or {}
+    wanted = wanted_hooks(hooks_cfg)
+    spath = repo / ".claude/settings.json"
+    wired: set[str] = set()
+    try:
+        settings = json.loads(spath.read_text()) if spath.exists() else {}
+        for entries in (settings.get("hooks") or {}).values():
+            for e in entries if isinstance(entries, list) else []:
+                for h in (e.get("hooks") or []) if isinstance(e, dict) else []:
+                    cmd = str(h.get("command", ""))
+                    if HOOK_DIR in cmd:
+                        wired.add(cmd.rsplit("/", 1)[-1])
+    except json.JSONDecodeError as e:
+        failures += not check(False, ".claude/settings.json parses", e.msg)
+    for _event, script, _matcher in wanted:
+        on = script in wired
+        failures += not check(on, f"hook {script} wired", "" if on else
+                              "enabled in harness.yaml but absent from "
+                              ".claude/settings.json → run `harness update`")
+    off = [s for _k, _d, _e, s, _m in HOOK_SPECS
+           if s not in {x[1] for x in wanted} and s in wired]
+    if off:
+        print(f"  [warn] {', '.join(off)} still wired in .claude/settings.json but "
+              "disabled in harness.yaml — `harness update` removes it")
+    if not any(hooks_cfg.get(k, d) for k, d, *_ in HOOK_SPECS):
+        print("  [warn] every Claude Code hook is disabled — the rules are prose only")
 
     # test-suites contract
     suites = cfg.get("test-suites") or []

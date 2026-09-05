@@ -1,5 +1,6 @@
 ---
 rule: review
+description: "Comment-only review protocol: severities, how a verdict is expressed on this provider, and the two-round escalation. Load before reviewing a PR or reading a review verdict."
 applies-to: [code-reviewer, security-reviewer, orchestrator]
 ---
 

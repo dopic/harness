@@ -1,5 +1,6 @@
 ---
 rule: pipelines
+description: "CI/CD stages, lefthook, branch protection and the test-suite-to-stage contract. Load before touching a pipeline file, lefthook.yml, or the command strings in harness.yaml."
 applies-to: [secdevops, qa, orchestrator]
 ---
 

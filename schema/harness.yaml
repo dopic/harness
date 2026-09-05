@@ -66,7 +66,11 @@ toggles:
 # Unlike rules (prose the agent follows), hooks are shell guards the agent cannot skip.
 hooks:
   protect_compiled: true       # PreToolUse: blocks edits to .claude/harness|agents|commands,
-                               # CLAUDE.md, and raw .drawio files
+                               # .claude/skills/harness-*, CLAUDE.md, and raw .drawio files
+  check_conventions: true      # PostToolUse: after a write, rejects a TODO/FIXME with no work
+                               # item id, and a skipped/`.only` test in a test file. The
+                               # textually decidable part of the rules, taken off the
+                               # reviewer's plate.
   session_context: true        # SessionStart: gate reminder + core-drift warning
   stop_test_gate: false        # Stop: blocks finishing while commands.test_fast fails on a
                                # dirty tree. OPT-IN — runs tests at the end of every response;

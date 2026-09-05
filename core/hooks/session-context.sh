@@ -13,5 +13,5 @@ if [ -n "$cp" ] && [ -f "$cp/core/VERSION" ]; then
   fi
 fi
 
-echo "harness: this repo is harness-managed. Gate: harness:proposed -> approved -> in-dev -> in-review -> done; only the human moves proposed->approved. Compiled files (.claude/harness/**, .claude/agents/**, .claude/commands/**, CLAUDE.md) are write-protected by hook."
+echo "harness: this repo is harness-managed. Gate: harness:proposed -> approved -> in-dev -> in-review -> done; only the human moves proposed->approved. Compiled files (.claude/harness/**, .claude/agents/**, .claude/commands/**, .claude/skills/harness-*/**, CLAUDE.md) are write-protected by hook. Rules live as skills in .claude/skills/harness-*."
 exit 0

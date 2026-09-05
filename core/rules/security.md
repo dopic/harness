@@ -1,5 +1,6 @@
 ---
 rule: security
+description: "OWASP Top 10 / ASVS review checklist, the immediate blockers, and how an accepted risk is recorded. Load before a security review, or when a change touches auth, personal data, money or new external input."
 applies-to: [security-reviewer, engineer, secdevops]
 ---
 

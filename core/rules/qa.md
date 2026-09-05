@@ -1,5 +1,6 @@
 ---
 rule: qa
+description: "The integration, acceptance and smoke layers and the boundary with the test-engineer. Load before building or reviewing the expensive automated tests."
 applies-to: [qa, test-engineer, secdevops, orchestrator]
 ---
 

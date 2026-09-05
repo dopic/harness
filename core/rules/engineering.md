@@ -1,5 +1,6 @@
 ---
 rule: engineering
+description: "Task decomposition, tests-before-code, Conventional Commits, TODO discipline and lane boundaries. Load before writing, committing or reviewing production code."
 applies-to: [engineer, test-engineer, orchestrator]
 ---
 

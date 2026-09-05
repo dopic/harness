@@ -1,5 +1,6 @@
 ---
 rule: architecture
+description: "Architecture decisions, ADRs, C4 diagrams and the reach rule that decides where they live. Load before proposing or reviewing an architectural change, writing or superseding an ADR, or creating and placing a diagram."
 applies-to: [software-architect, solutions-architect, code-reviewer, issue-writer]
 ---
 

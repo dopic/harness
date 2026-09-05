@@ -10,11 +10,35 @@ cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
 [ -z "$(git status --porcelain 2>/dev/null)" ] && exit 0
 
-cmd=$(sed -n 's/^ *test_fast: *"\(.*\)"$/\1/p' harness.yaml | head -1)
+# Read commands.test_fast the way the installer writes it (a JSON-quoted scalar), but
+# survive a hand-edit that unquoted it or switched to single quotes — a gate that
+# silently reads "" is a gate that is not there. Scoped to the `commands:` block so a
+# key of the same name elsewhere in the file cannot be picked up instead.
+cmd=$(python3 - harness.yaml <<'PY'
+import json, re, sys
+try:
+    text = open(sys.argv[1], encoding="utf-8").read()
+except OSError:
+    sys.exit(0)
+m = re.search(r"^commands:.*?(?=^\S|\Z)", text, re.M | re.S)
+block = m.group(0) if m else ""
+for pat, unquote in ((r'^\s*test_fast:\s*"((?:[^"\\]|\\.)*)"', lambda s: json.loads('"' + s + '"')),
+                     (r"^\s*test_fast:\s*'([^']*)'", lambda s: s.replace("''", "'")),
+                     (r"^\s*test_fast:\s*([^#\n]+)", lambda s: s.strip())):
+    m = re.search(pat, block, re.M)
+    if m:
+        try:
+            print(unquote(m.group(1)))
+        except ValueError:
+            pass
+        break
+PY
+)
 [ -z "$cmd" ] && exit 0
 case "$cmd" in *TODO*) exit 0;; esac   # placeholder from `harness init` — not configured yet
 
 log=$(mktemp)
+trap 'rm -f "$log"' EXIT
 if ! ( eval "$cmd" ) >"$log" 2>&1; then
   {
     echo "harness stop gate: fast tests are FAILING and the working tree has uncommitted changes."

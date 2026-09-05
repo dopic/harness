@@ -1,5 +1,6 @@
 ---
 rule: toggles
+description: "Feature toggle taxonomy, death plans and the registry entry every toggle needs. Load before deciding on, implementing or reviewing a feature toggle."
 applies-to: [issue-writer, engineer, code-reviewer]
 ---
 

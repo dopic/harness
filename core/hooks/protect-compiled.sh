@@ -8,7 +8,7 @@ fp=$(printf '%s' "$input" | python3 -c "import json,sys; d=json.load(sys.stdin);
 root="${CLAUDE_PROJECT_DIR:-$(pwd)}"
 
 case "$fp" in
-  "$root/.claude/harness/"*|"$root/.claude/agents/"*|"$root/.claude/commands/"*|"$root/CLAUDE.md"|.claude/harness/*|.claude/agents/*|.claude/commands/*|CLAUDE.md)
+  "$root/.claude/harness/"*|"$root/.claude/agents/"*|"$root/.claude/commands/"*|"$root/.claude/skills/harness-"*|"$root/CLAUDE.md"|.claude/harness/*|.claude/agents/*|.claude/commands/*|.claude/skills/harness-*|CLAUDE.md)
     echo "harness: blocked — this is a compiled artifact. Edit the harness core and run 'harness update'. Repo-local rules belong in .harness/overrides/rules/." >&2
     exit 2;;
 esac

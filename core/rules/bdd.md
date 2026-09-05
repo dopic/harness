@@ -1,5 +1,6 @@
 ---
 rule: bdd
+description: "How an item's Gherkin becomes executable specs, and what a missing scenario or a spec without one means. Load before writing acceptance criteria, turning scenarios into specs, or judging whether a test maps to approved scope."
 applies-to: [issue-writer, test-engineer, engineer, qa]
 ---
 
