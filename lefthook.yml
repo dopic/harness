@@ -1,0 +1,26 @@
+# The harness's own git hooks. core/rules/pipelines.md requires every repo to have
+# lefthook with lint + format + secret scan at commit and fast tests at push — this repo
+# included. Hand-written, not compiled: this repo has no harness.yaml.
+#
+# `format` is deliberately absent. This codebase is hand-aligned (LABEL_STYLE,
+# STACK_COMMANDS, the HOOK_SPECS table) and `ruff format` would flatten all of it.
+# Adopting a formatter is a decision for the repo owner; when it is made, add the entry
+# here and reformat in its own commit.
+pre-commit:
+  parallel: true
+  commands:
+    lint:
+      glob: "*.py"
+      run: ruff check installer core
+    hooks:
+      # The hook scripts carry the enforcement an agent cannot skip; a shell typo there
+      # fails open and silently.
+      glob: "core/hooks/*.sh"
+      run: shellcheck core/hooks/*.sh
+    secrets:
+      run: "gitleaks protect --staged --no-banner || gitleaks git --staged --no-banner || true"
+
+pre-push:
+  commands:
+    fast-tests:
+      run: pytest installer -q

@@ -1,0 +1,71 @@
+# The harness's own pipeline. core/rules/pipelines.md demands lint, fast tests, SAST,
+# dependency scan and secret scan on every PR of every repo — this repo included, and it
+# is the one that has to mean it.
+#
+# This repo is not harness-managed (no harness.yaml), so nothing here is compiled: it is
+# hand-written and owned by this file, on purpose. Keep it in step with what the baseline
+# template in core/templates/pipelines/github-actions.yml prescribes.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: lint + fast tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The floor declared in installer/pyproject.toml, and a current release — the
+        # compiler builds files other tools parse, so a forward break is a real break.
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e './installer[dev]'
+      - name: lint
+        run: ruff check installer core
+      - name: lint hooks
+        # The hooks carry the enforcement an agent cannot skip; a shell typo there fails
+        # open and silently.
+        run: shellcheck core/hooks/*.sh
+      - name: fast tests
+        run: pytest installer
+
+  security:
+    name: SAST + dependency scan + secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install bandit pip-audit
+      - name: SAST
+        # Tests are excluded (B101: `assert` is the point) and low severity is off:
+        # every hit there is B603/B607 on a list-argv subprocess, which is the safe form.
+        run: bandit -q -r installer core -x ./installer/tests --severity-level medium
+      - name: dependency scan
+        # Audits what the CLI actually declares, not whatever else the runner has
+        # installed — pip/setuptools advisories are not this repo's dependencies.
+        run: |
+          python -c "import tomllib; print(chr(10).join(tomllib.load(open('installer/pyproject.toml','rb'))['project']['dependencies']))" > /tmp/reqs.txt
+          cat /tmp/reqs.txt
+          pip-audit --strict -r /tmp/reqs.txt
+      - name: secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
