@@ -219,6 +219,28 @@ core        0.7.2  (/Users/you/git/harness)
 compiled artifacts are behind the core (that one is fixed with `harness update`, not a
 reinstall). No silent auto-update, either way.
 
+The lock is now a test (`installer/tests/test_version.py`), so a one-sided bump fails on
+the PR rather than at runtime in the repo that already installed it.
+
+### Cutting a release
+
+Releases are cut by hand — CI never decides when:
+
+```bash
+# bump core/VERSION and harness_cli.__version__ together, commit, then:
+git tag v0.8.0 && git push --tags
+```
+
+The tag re-runs the same gates and, only if they are green, builds the sdist and wheel
+and publishes a GitHub Release. Before publishing it refuses a tag whose name disagrees
+with `core/VERSION`, and a tag that is not an ancestor of `main` — otherwise a tag pushed
+to a scratch branch would produce an official release.
+
+Not published to PyPI: `harness-cli` there is an unrelated package by another author, and
+renaming this one is a decision for its own commit. The wheel alone is half the product
+anyway (the CLI reads `core/` live from a checkout), so the source archive GitHub attaches
+is part of the release, not a formality.
+
 ## License
 
 Copyright (C) 2026 Douglas Picolotto
