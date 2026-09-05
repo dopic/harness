@@ -22,11 +22,23 @@ Current compile target: **Claude Code**. Validated providers: **Azure DevOps**, 
 ## Layout
 
 ```
-core/           agents, rules, templates, stacks, workflows  (single source of truth)
+core/           agents, rules, hooks, templates, stacks, workflows  (single source of truth)
 providers/      neutral verb interface + adapters (azure-devops first; github/gitlab stubs)
 schema/         commented harness.yaml example (per-repo config)
-installer/      harness CLI: init · install · update · doctor
+installer/      harness CLI: init · install · update · doctor — plus its tests
 docs/           project docs, including the original plan (pt-BR)
+```
+
+Compiled into a target repo, that becomes:
+
+```
+CLAUDE.md                        process, this repo's config, pointers
+.claude/agents/                  one per core agent, + engineer-<stack> per stack
+.claude/commands/                the slash commands
+.claude/skills/harness-<rule>/   one rule per skill, matched on demand by description
+.claude/harness/                 provider recipes, workflow, templates, hook scripts
+.claude/settings.json            CO-OWNED: harness owns only its own hook entries
+lefthook.yml                     created once, then the repo's
 ```
 
 ## Install into a project repo
@@ -92,6 +104,30 @@ Core resolution order: `--core` flag → `$HARNESS_HOME` → `core_path` in `har
 Updating: changes to **core/** need nothing (read live) — just `harness update` in each
 repo to recompile. Changes to **installer/harness_cli.py** need `pipx reinstall harness-cli`.
 
+### Working on the harness itself
+
+Tests for the CLI and the hook scripts live in `installer/tests/`:
+
+```bash
+pip install -e './installer[dev]'
+pytest installer                    # 75 cases: the CLI's pure functions + the hooks
+ruff check installer core
+shellcheck core/hooks/*.sh
+```
+
+The same four run in CI (`.github/workflows/ci.yml`, on every PR and push to main)
+alongside the SAST, dependency and secret scans the pipeline rule demands of every repo,
+and at commit/push time via `lefthook.yml`. Neither file is compiled — this repo has no
+`harness.yaml` — so both are hand-written and owned here.
+
+Two deliberate choices in them, so they don't get "fixed" later:
+
+- **Ruff's rule set is pinned in `[tool.ruff.lint] select`,** not inherited. The default
+  set grows between releases (0.9 → 0.16 added seven rules this code trips over), and a
+  lint gate whose verdict depends on when it ran is not a gate.
+- **No `ruff format`.** This codebase is hand-aligned; the formatter would flatten it.
+  Adopting one is the owner's call, in its own commit.
+
 Per-repo customization goes in `.harness/overrides/` (rules appended after core rules;
 overrides win). `harness update` recompiles from the current core without touching
 `harness.yaml` or overrides.
@@ -108,6 +144,20 @@ demand → issue-writer → items tagged harness:proposed
        → harness:done
 ```
 
+## Rules are skills
+
+Each file in `core/rules/` compiles to `.claude/skills/harness-<rule>/SKILL.md`, with the
+rule's `description:` as the match key. A rule is on-demand expertise, so it is loaded
+when it is relevant rather than pasted into `CLAUDE.md` and paid for on every turn.
+
+The agents that must obey a rule are *also* given its path in their compiled preamble, so
+a rule reaches a dispatched subagent whether or not skill matching applies in that
+context. One file, two ways in — never a second copy of the text.
+
+Per-repo customization: `.harness/overrides/rules/<rule>.md` is appended to that rule's
+skill under a "Repo overrides (win over everything above)" heading. An override whose
+name matches no rule is still repo policy, so agents get pointed at it instead.
+
 ## Enforcement layers
 
 Three layers, weakest to strongest: **rules** (prose the agents follow), **git hooks**
@@ -116,17 +166,32 @@ and agents alike), and **Claude Code hooks** (shell guards the agent cannot skip
 compiled into `.claude/settings.json`, toggled in `harness.yaml → hooks`):
 
 - `protect_compiled` (PreToolUse) — blocks hand-edits to compiled artifacts
-  (`.claude/harness/**`, `.claude/agents/**`, `.claude/commands/**`, `CLAUDE.md`) and
-  raw `.drawio` files. On by default.
+  (`.claude/harness/**`, `.claude/agents/**`, `.claude/commands/**`,
+  `.claude/skills/harness-*/**`, `CLAUDE.md`) and raw `.drawio` files. On by default.
+- `check_conventions` (PostToolUse) — after a write, hands back the textually decidable
+  rule violations: a `TODO`/`FIXME` with no work item id (`rules/engineering.md`) and a
+  skipped or `.only` test in a test file (`rules/qa.md`). Both are review blockers today;
+  this catches them at the keystroke instead of at the PR. On by default.
 - `session_context` (SessionStart) — injects the gate reminder and warns when compiled
   artifacts are behind the core checkout. On by default.
 - `stop_test_gate` (Stop) — refuses to let a session finish while `commands.test_fast`
   fails on a dirty working tree. **Opt-in**: it runs the tests at the end of every
   response, so enable it only where `test_fast` is genuinely fast.
 
+`.claude/settings.json` is **co-owned**: `harness update` replaces only the entries
+pointing at `.claude/harness/hooks/`, and leaves the repo's `permissions`, `env` and its
+own hooks alone — the same structural sync `lefthook.yml` gets. For that reason it is not
+recorded as a compiled artifact, so a permission the repo adds is not reported as drift.
+`doctor` checks that every hook enabled in `harness.yaml` is actually wired there, since
+a bad hand-merge would otherwise remove a guard silently.
+
 ## Roadmap
 
-- Cursor compiler (`AGENTS.md` + `.cursor/rules`) and generic `agents-md` target.
+- Cursor compiler (`AGENTS.md` + `.cursor/rules`) and generic `agents-md` target. Rules
+  degrade to `.cursor/rules/*.mdc` there; the skill/subagent orchestration does not port.
+- Packaging the claude-code output as an installable plugin. Deliberately not done: the
+  compiled agents and hooks are a function of each repo's `harness.yaml`, and a plugin is
+  static — it would have to ship the config-independent subset and lose the rest.
 - GitLab adapter validated end to end (recipes stubbed in `providers/gitlab.md`).
 - Optional reviewer identity on GitHub (a machine account token) so `gh pr review
   --approve` can replace the `[harness:approved-by:*]` marker comments.

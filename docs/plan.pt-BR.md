@@ -108,6 +108,8 @@ Cloud (AWS primeiro — sua praia — GCP e Azure quando o cliente pedir). Papé
 
 Uma rule por disciplina, curta, **em inglês**, referenciada pelos agentes — nunca duplicada dentro deles (mesma razão do seu "não repita a lógica das skills no prompt"). Essência de cada uma:
 
+> **Como ficou (v0.8.0):** cada rule compila para `.claude/skills/harness-<rule>/SKILL.md`, com o `description:` da própria rule como chave de match — é a saída `.claude/skills/` prometida na tabela da seção 1. Os agentes que devem obedecê-la continuam recebendo o caminho no preâmbulo compilado, então a rule chega ao subagente despachado independentemente de o match por description valer naquele contexto. Um arquivo, dois caminhos de entrada.
+
 | Rule | Essência |
 |---|---|
 | `engineering.md` | Task pequena; teste antes de código; conventional commits; nada de toggle sem tipo e sem plano de remoção; nada de TODO sem issue |
