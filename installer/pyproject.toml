@@ -11,6 +11,9 @@ license = "AGPL-3.0-or-later"
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6.0"]
 
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
 [project.scripts]
 harness = "harness_cli:main"
 
@@ -19,3 +22,21 @@ py-modules = ["harness_cli"]
 
 [tool.setuptools.dynamic]
 version = {attr = "harness_cli.__version__"}
+
+[tool.ruff]
+line-length = 96
+target-version = "py310"        # the floor in requires-python; keep them together
+
+[tool.ruff.lint]
+# Selected explicitly, never inherited: ruff's default rule set grows between releases,
+# and a lint gate whose verdict depends on when it ran is not a gate. Adding a rule here
+# is a deliberate change, made green in the same commit.
+# E5 (line length) is deliberately out: this codebase writes wide, comment-heavy
+# lines on purpose, and a CI gate is not the place to relitigate that.
+select = ["E4", "E7", "E9", "F", "W", "I", "UP", "B", "C4"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]            # a test name that reads as a sentence beats a short one
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
