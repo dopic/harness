@@ -108,26 +108,15 @@ def earlier_cost(sessions: list[dict], item: str, current_session: str, weights:
 
 
 # The one thing a denied session must still be able to do: report on the item and stop.
-COMMENT_PREFIXES = ("gh issue comment", "gh pr comment", "glab issue note", "glab mr note")
-BAD_TOKENS = ("&&", "||", ";", "|", "`", "$(")
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+COMMENT_PREFIXES = ("gh issue comment ", "gh pr comment ", "glab issue note ", "glab mr note ")
+BAD_CHARS = ("&", "|", ";", "<", ">", "`", "$(")
 
 
 def is_item_comment(command: str) -> bool:
-    """Whether `command` does nothing but comment on the item — the only tool call the
-    budget guard still allows once it has denied everything else. Deliberately strict: a
-    substring match on `gh issue comment` also matches
-    `gh issue comment 7 --body x && rm -rf /tmp/x`, which is not a comment, it is a
-    comment plus anything the agent wants to chain after it."""
-    lines = [ln for ln in (command or "").splitlines() if ln.strip()]
-    if not lines:
+    """Over budget, only a one-line comment on the item may still run."""
+    c = (command or "").strip()
+    if "\n" in c or any(tok in c for tok in BAD_CHARS):
         return False
-    first = lines[0].strip()
-    allowed_prefix = first.startswith(COMMENT_PREFIXES) or (
-        first.startswith("az boards work-item update") and "--discussion" in first)
-    if not allowed_prefix or any(tok in first for tok in BAD_TOKENS):
-        return False
-    if len(lines) == 1:
+    if c.startswith(COMMENT_PREFIXES):
         return True
-    m = HEREDOC.search(first)      # only a heredoc explains extra lines after the command
-    return bool(m) and lines[-1].strip() == m.group(2)
+    return c.startswith("az boards work-item update ") and " --discussion" in c

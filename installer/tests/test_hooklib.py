@@ -70,8 +70,9 @@ def test_a_naive_computed_at_is_treated_as_utc():
 
 
 @pytest.mark.parametrize("command", [
-    'gh issue comment 7 --body "stop"',
-    "gh pr comment 3 -R o/r --body-file - <<'MD'\nbody; with | symbols && more\nMD",
+    'gh issue comment 7 --body "stop: over budget, next is the retry path"',
+    'gh pr comment 3 -R o/r --body "done"',
+    'glab issue note 7 -m "stopping"',
     'az boards work-item update --id 7 --discussion "stop"',
 ])
 def test_is_item_comment_allows_a_real_item_comment(command):
@@ -81,7 +82,10 @@ def test_is_item_comment_allows_a_real_item_comment(command):
 @pytest.mark.parametrize("command", [
     'gh issue comment 7 --body x && rm -rf /tmp/x',
     'ls; gh issue comment 7 --body x',
-    "gh issue comment 7 --body-file - <<'MD'\nx\nMD\nrm -rf /tmp/x",
+    "gh issue comment 7 --body-file - <<'MD'\nx\nMD",
+    'gh issue comment 7 --body "<<EOF"\nrm -rf /tmp/evil\nEOF',
+    'gh issue comment 7 --body "hi" > >(touch /tmp/pwned)',
+    'gh issue comment 7 --body "$(cat /etc/passwd)"',
     'echo --discussion',
     'gh issue list',
 ])

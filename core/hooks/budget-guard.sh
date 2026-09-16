@@ -53,9 +53,13 @@ with open(lock_path, "a+") as lock_f:
         rows, cache["offsets"][str(f)] = read_new_lines(f, cache["offsets"].get(str(f), 0))
         add_usage(rows, f.name, cache["seen"], item)
     fd, tmp_name = tempfile.mkstemp(dir=str(log), prefix=cache_path.name + ".")
-    with os.fdopen(fd, "w") as tmp_f:
-        tmp_f.write(json.dumps(cache))
-    os.replace(tmp_name, cache_path)
+    try:
+        with os.fdopen(fd, "w") as tmp_f:
+            tmp_f.write(json.dumps(cache))
+        os.replace(tmp_name, cache_path)
+    finally:
+        if os.path.exists(tmp_name):    # only set if the replace above never happened
+            os.unlink(tmp_name)
     # the lock releases when `lock_f` closes at the end of this block
 
 weights = retro["cost_weights"]
@@ -72,6 +76,6 @@ if spent > limit:
 ' "$(dirname "$0")" "$root" 2>/dev/null)
 [ -z "$verdict" ] && exit 0
 IFS=$'\t' read -r item spent limit <<< "$verdict"
-echo "harness budget guard: item #$item has cost $spent units, over its ceiling of $limit (3× the median item of the last harness retro). Stop here: comment on the item what is done, what is next and what blocks you — that comment is still allowed — and end this iteration." >&2
+echo "harness budget guard: item #$item has cost $spent units, over its ceiling of $limit (3× the median item of the last harness retro). Stop here: comment on the item in ONE line — e.g. gh issue comment $item --body \"...\" — with no shell operators, then end this iteration." >&2
 sensor_log budget-guard budget-exceeded "" "$(hook_cwd "$input")" "$(hook_field "$input" session_id)"
 exit 2
