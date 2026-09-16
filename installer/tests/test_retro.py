@@ -105,3 +105,11 @@ def test_the_command_fails_outside_a_harness_repo(tmp_path, capsys):
         cmd_retro(argparse.Namespace(repo=str(tmp_path), days=30))
     assert exc.value.code != 0
     assert "harness.yaml not found" in capsys.readouterr().err
+
+
+def test_the_command_leaves_the_summary_for_the_budget_guard(tmp_path, capsys):
+    (tmp_path / "harness.yaml").write_text("provider:\n  kind: github\n")
+    cmd_retro(argparse.Namespace(repo=str(tmp_path), days=30))
+    saved = json.loads((tmp_path / ".harness/log/retro.json").read_text())
+    assert saved["outlier_factor"] == 3 and saved["cost_weights"]["output"] == 5.0
+    assert saved["computed_at"].startswith("20") and "items" in saved

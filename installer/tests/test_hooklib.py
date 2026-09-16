@@ -1,6 +1,7 @@
 """hooklib.py is what the hooks' python shares: the branch → item rule, reading transcripts
 that are still being written, counting each response once, and the budget ceiling."""
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -36,3 +37,27 @@ def test_a_response_is_counted_once_against_the_branch_it_was_written_on():
     assert hooklib.tokens_by_item(seen) == {
         "9": {"input": 10, "cache_write": 0, "cache_read": 0, "output": 2},
         "5": {"input": 10, "cache_write": 0, "cache_read": 0, "output": 2}}
+
+
+def retro(**kw):
+    base = {"computed_at": datetime.now(timezone.utc).isoformat(), "median_cost_units": 100,
+            "outlier_factor": 3, "items": [{"item": str(i)} for i in range(5)]}
+    return {**base, **kw}
+
+
+def test_the_ceiling_needs_recent_history_with_enough_items():
+    now = datetime.now(timezone.utc)
+    assert hooklib.ceiling(retro(), now) == 300
+    assert hooklib.ceiling(retro(items=[{"item": "1"}] * 4 + [{"item": None}]), now) is None
+    assert hooklib.ceiling(retro(computed_at=(now - timedelta(days=15)).isoformat()), now) is None
+    assert hooklib.ceiling({}, now) is None
+
+
+def test_earlier_cost_takes_each_other_session_once_at_its_latest_total():
+    w = {"input": 1.0, "cache_write": 1.25, "cache_read": 0.1, "output": 5.0}
+    rows = [{"item": "7", "session": "a", "tokens": {"input": 10}},
+            {"item": "7", "session": "a", "tokens": {"input": 30}},
+            {"item": "7", "session": "b", "tokens": {"output": 2}},
+            {"item": "8", "session": "a", "tokens": {"input": 999}},
+            {"item": "7", "session": "now", "tokens": {"input": 999}}]
+    assert hooklib.earlier_cost(rows, "7", "now", w) == 30 + 10

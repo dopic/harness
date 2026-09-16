@@ -66,3 +66,39 @@ def tokens_by_item(seen: dict) -> dict:
         for k, c in zip(FIELDS, counts):
             t[k] += c
     return out
+
+
+# ---------------------------------------------------------------- budget guard
+
+RETRO_MAX_AGE_DAYS = 14   # an older `harness retro` summary says nothing about today's costs
+MIN_ITEMS = 5             # below this, a median is an anecdote — no ceiling
+
+
+def cost_units(tokens: dict, weights: dict) -> float:
+    return sum(float(w) * float(tokens.get(k) or 0) for k, w in weights.items())
+
+
+def ceiling(retro: dict, now) -> float | None:
+    """OUTLIER_FACTOR × the median item cost of the latest `harness retro` summary — or
+    None when there is no trustworthy history (missing, stale, too few items)."""
+    from datetime import datetime, timedelta
+    try:
+        computed = datetime.fromisoformat(retro["computed_at"])
+        median = float(retro["median_cost_units"])
+        factor = float(retro["outlier_factor"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    bound = [it for it in retro.get("items") or [] if it.get("item")]
+    if now - computed > timedelta(days=RETRO_MAX_AGE_DAYS) or len(bound) < MIN_ITEMS \
+            or median <= 0:
+        return None
+    return factor * median
+
+
+def earlier_cost(sessions: list[dict], item: str, current_session: str, weights: dict) -> float:
+    """What the item cost in the sessions before this one (latest line per session wins)."""
+    latest = {}
+    for row in sessions:
+        if row.get("item") == item and row.get("session") and row["session"] != current_session:
+            latest[row["session"]] = row
+    return sum(cost_units(r.get("tokens") or {}, weights) for r in latest.values())

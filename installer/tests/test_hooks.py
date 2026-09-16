@@ -404,3 +404,71 @@ def test_a_convention_that_keeps_coming_back_asks_the_agent_to_stop(tmp_path):
     p = write(tmp_path, "src/a.js", "// TODO: later\n")
     runs = [run("check-conventions.sh", p, tmp_path, {"session_id": "s1"}) for _ in range(3)]
     assert "Stop retrying" in runs[2].stderr and "Stop retrying" not in runs[1].stderr
+
+
+# ---------------------------------------------------------------- budget guard
+
+def budget_repo(tmp_path, items=5, median=100.0, age_days=0, earlier=0, running=0,
+                branch="7-card"):
+    """A repo on an item branch, a retro summary, an earlier session and a running one."""
+    from datetime import datetime, timedelta, timezone
+    on_branch(tmp_path, branch)
+    log = tmp_path / ".harness/log"
+    log.mkdir(parents=True)
+    computed = datetime.now(timezone.utc) - timedelta(days=age_days)
+    (log / "retro.json").write_text(json.dumps({
+        "computed_at": computed.isoformat(timespec="seconds"), "median_cost_units": median,
+        "outlier_factor": 3, "cost_weights": {"input": 1.0, "cache_write": 1.25,
+                                              "cache_read": 0.1, "output": 5.0},
+        "items": [{"item": str(i), "cost_units": median} for i in range(items)]}))
+    (log / "sessions.jsonl").write_text(json.dumps(
+        {"ts": "2026-09-10T10:00:00+00:00", "item": "7", "session": "old",
+         "tokens": {"input": earlier, "cache_write": 0, "cache_read": 0, "output": 0}}) + "\n")
+    transcript = tmp_path / "t/now.jsonl"
+    transcript.parent.mkdir()
+    transcript.write_text(assistant("m1", input_tokens=running) + "\n")
+    return transcript
+
+
+def guard(tmp_path, transcript, command="ls"):
+    return subprocess.run(["bash", str(HOOKS / "budget-guard.sh")],
+                          input=json.dumps({"session_id": "now", "cwd": str(tmp_path),
+                                            "transcript_path": str(transcript),
+                                            "tool_name": "Bash",
+                                            "tool_input": {"command": command}}),
+                          capture_output=True, text=True,
+                          env={"PATH": "/usr/bin:/bin:/usr/local/bin",
+                               "CLAUDE_PROJECT_DIR": str(tmp_path)})
+
+
+def test_under_the_ceiling_the_tool_call_goes_through(tmp_path):
+    assert guard(tmp_path, budget_repo(tmp_path, earlier=100, running=150)).returncode == 0
+
+
+def test_over_the_ceiling_the_tool_call_is_denied_and_logged(tmp_path):
+    r = guard(tmp_path, budget_repo(tmp_path, earlier=200, running=150))    # 350 > 3 × 100
+    assert r.returncode == 2 and "item #7" in r.stderr and "comment on the item" in r.stderr
+    assert [(line["rule"], line["item"], line["session"]) for line in log_lines(tmp_path)] == [
+        ("budget-exceeded", "7", "now")]
+
+
+def test_commenting_on_the_item_is_still_allowed_over_budget(tmp_path):
+    t = budget_repo(tmp_path, earlier=200, running=150)
+    assert guard(tmp_path, t, 'gh issue comment 7 --body "stopping: over budget"').returncode == 0
+
+
+@pytest.mark.parametrize("kwargs", [{"items": 4}, {"age_days": 15}, {"median": 0.0},
+                                    {"branch": "main"}])
+def test_no_trustworthy_history_or_no_item_means_no_ceiling(tmp_path, kwargs):
+    t = budget_repo(tmp_path, **{"earlier": 5000, "running": 5000, **kwargs})
+    assert guard(tmp_path, t).returncode == 0
+
+
+def test_the_running_session_is_read_incrementally(tmp_path):
+    t = budget_repo(tmp_path, earlier=0, running=100)
+    assert guard(tmp_path, t).returncode == 0
+    with t.open("a") as f:                                  # the session keeps spending
+        f.write(assistant("m1", input_tokens=100) + "\n")   # same response: counted once
+        f.write(assistant("m2", input_tokens=250) + "\n")
+    assert guard(tmp_path, t).returncode == 2               # 100 + 250 > 300
+    assert (tmp_path / ".harness/log/.budget-now.json").exists()

@@ -79,6 +79,10 @@ hooks:
                                # to .harness/log/sessions.jsonl — local, git-ignored, read by
                                # `harness retro`. Hooks that block also log there
                                # (sensors.jsonl), whatever this key says.
+  budget_guard: false          # PreToolUse, OPT-IN for unattended loops: once the current item
+                               # costs more than 3× the median item of the latest `harness retro`
+                               # (run within 14 days, ≥ 5 items), tool calls are denied except
+                               # commenting on the item. No such history = no ceiling.
 
 # QA ↔ SecDevOps contract. A suite present in the repo but absent here — or listed
 # without a real pipeline stage — fails `harness doctor` and blocks item closure.

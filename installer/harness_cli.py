@@ -23,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.9.1"          # kept in lockstep with core/VERSION
+__version__ = "0.10.0"         # kept in lockstep with core/VERSION
 
 MANIFEST = ".harness/manifest.json"
 LOG_DIR = ".harness/log"          # hook firings + session tokens; local, disposable
@@ -345,6 +345,7 @@ hooks:                       # Claude Code hooks (deterministic enforcement)
   session_context: true      # inject gate reminder + core-drift warning at session start
   stop_test_gate: false      # OPT-IN: block finishing while fast tests fail on a dirty tree
   session_log: true          # at session end: log the tokens spent (read by `harness retro`)
+  budget_guard: false        # OPT-IN, unattended loops: deny tools past 3× the median item cost
 
 test-suites: []              # QA adds entries: name / path / command / stage
 """
@@ -408,6 +409,7 @@ HOOK_SPECS = [
     ("session_context",   True,  "SessionStart", "session-context.sh",  None),
     ("stop_test_gate",    False, "Stop",         "stop-test-gate.sh",   None),
     ("session_log",       True,  "SessionEnd",   "session-log.sh",      None),
+    ("budget_guard",      False, "PreToolUse",   "budget-guard.sh",     None),
 ]
 # SessionEnd hooks share a 1.5 s budget unless an entry asks for more; reading a long
 # session's transcripts (subagents included) should never be cut off halfway.
@@ -1408,8 +1410,18 @@ def cmd_retro(args: argparse.Namespace) -> None:
     load_config(repo)   # outside a harness repo, "no logs" would read as "nothing recurs"
     since = (date.today() - timedelta(days=args.days)).isoformat()
     log = repo / LOG_DIR
-    print(json.dumps(retro_summary(read_jsonl(log / "sensors.jsonl"),
-                                   read_jsonl(log / "sessions.jsonl"), since), indent=2))
+    summary = retro_summary(read_jsonl(log / "sensors.jsonl"),
+                            read_jsonl(log / "sessions.jsonl"), since)
+    print(json.dumps(summary, indent=2))
+    # The latest summary is also what the opt-in budget guard reads its ceiling from, with
+    # the weights and factor it was computed with — so the hook never re-derives them.
+    try:
+        log.mkdir(parents=True, exist_ok=True)
+        (log / "retro.json").write_text(json.dumps({
+            **summary, "computed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "cost_weights": COST_WEIGHTS, "outlier_factor": OUTLIER_FACTOR}, indent=2) + "\n")
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- done-check

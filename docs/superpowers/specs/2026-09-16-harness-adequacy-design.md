@@ -317,11 +317,15 @@ item what you tried, and end the iteration". The firing is logged as `no-progres
 **Budget guard (opt-in)** — a PreToolUse hook (`budget-guard.sh`, spec row `budget_guard`,
 default **off**, under the existing `hooks:` section) denies further tool calls once the
 current item's cost — earlier sessions from `sessions.jsonl` plus the running session —
-exceeds 3× the median item cost of the last 90 days. With fewer than 5 items of history
-there is no ceiling, so no magic number enters `harness.yaml`. The denial message tells
-the agent to comment on the item and stop; it is logged as `budget-exceeded`.
-*To verify in the SP5 plan:* reading the running session incrementally (byte offset
-cache) so the guard stays well under ~50 ms per tool call on long sessions.
+exceeds `outlier_factor` × the median item cost of the latest `harness retro` summary,
+which `harness retro` leaves in `.harness/log/retro.json` together with the weights it
+used. A summary older than 14 days or with fewer than 5 items means no ceiling, so no
+magic number enters `harness.yaml`. Commenting on the item stays allowed, so the agent
+can still report before it stops. The denial message tells the agent to comment on the
+item and stop; it is logged as `budget-exceeded`.
+The running session is read incrementally (byte-offset cache per session). Measured at
+~140 ms per tool call on the owner's machine, almost all of it python start-up — the
+same cost every python hook pays there; the guard's own work is negligible.
 
 ### 4 · Observability — see what the loop did without reading transcripts
 
