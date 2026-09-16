@@ -140,6 +140,10 @@ overrides win). `harness update` recompiles from the current core without touchi
 
 ## The flow
 
+The whole picture — install, development cycle, where each sensor acts, and the steering
+loop — is in [`docs/architecture/diagrams/harness-flow.drawio.svg`](docs/architecture/diagrams/harness-flow.drawio.svg)
+(open it in draw.io to edit; it renders as-is on GitHub).
+
 ```
 demand → issue-writer → items tagged harness:proposed
        → [HUMAN GATE: approve upstream → harness:approved]
