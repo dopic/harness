@@ -54,6 +54,14 @@ def test_an_item_far_above_the_median_is_flagged():
     assert [it["item"] for it in out["items"] if it["outlier"]] == ["4"]
 
 
+def test_a_zero_median_still_flags_the_item_that_spent_something():
+    rows = [session("a", "1"), session("b", "2"), session("c", "3"),
+            session("d", "4", input=1000)]
+    out = retro_summary([], rows, "2026-09-01")
+    assert out["median_cost_units"] == 0.0
+    assert [it["item"] for it in out["items"] if it["outlier"]] == ["4"]
+
+
 def test_sessions_on_no_item_are_reported_but_never_flagged():
     out = retro_summary([], [session("a", "1", input=10), session("b", None, input=5000)],
                         "2026-09-01")

@@ -1385,9 +1385,9 @@ def retro_summary(sensors: list[dict], sessions: list[dict], since: str) -> dict
     bound = [it["cost_units"] for it in items.values() if it["item"]]
     median = statistics.median(bound) if bound else None
     for it in items.values():
-        it["cost_units"] = round(it["cost_units"], 1)
-        it["outlier"] = bool(it["item"] and median and
+        it["outlier"] = bool(it["item"] and median is not None and
                              it["cost_units"] > OUTLIER_FACTOR * median)
+        it["cost_units"] = round(it["cost_units"], 1)
     return {
         "since": since,
         "firings": sorted(({**f, "items": sorted(f["items"])} for f in firings.values()),
