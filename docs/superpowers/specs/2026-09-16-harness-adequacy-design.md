@@ -104,18 +104,24 @@ Reviewers write `[blocker:<category>]`. A bare `[blocker]` stays valid and count
 ### Branch convention
 
 `rules/engineering.md` gains one line: work branches are named `<item-id>-<slug>`
-(e.g. `123-expired-card`, `AB123-expired-card`). The hooks derive the item from the
-branch; the convention also makes branch↔item traceable for humans.
+(e.g. `123-expired-card`, `AB123-expired-card`), optionally behind a lowercase `<type>/`
+prefix (`refactor/123-…`). The hooks derive the item from the branch of the session's
+`cwd` — inside a git worktree that is the worktree's branch, not the main checkout's —
+and session tokens are split by the branch each transcript entry was written on. The
+convention also makes branch↔item traceable for humans.
 
 ### Collection
 
 - `check-conventions.sh`, `protect-compiled.sh`, `stop-test-gate.sh` (and SP3's
   `protect-gates.sh`) append one line to `.harness/log/sensors.jsonl` **when they fire**:
-  `{"ts", "item", "hook", "rule", "file"}`. `item` is parsed from the current branch, or
-  `null` — never guessed. Logging failures never change the hook's exit code.
+  `{"ts", "item", "hook", "rule", "file"}`. `item` is parsed from the branch of the
+  session's `cwd`, or `null` — never guessed. Logging failures never change the hook's
+  exit code. The log stays in the project root, one per repo, worktrees included.
 - A new `session-log.sh` hook (SessionEnd; spec row `session_log`, default on) appends
-  one line to `.harness/log/sessions.jsonl`: `{"ts", "item", "session", "tokens"}`, with
-  `tokens` summed from the `usage` fields of the transcript at `transcript_path`.
+  one line per session and item to `.harness/log/sessions.jsonl`:
+  `{"ts", "item", "session", "tokens"}`, with `tokens` summed from the `usage` fields of
+  the transcript at `transcript_path`, each response counted against the item of its
+  entry's `gitBranch`.
   *To verify in the SP1 plan:* the SessionEnd payload and the transcript usage fields on
   the current Claude Code version; if SessionEnd is unsuitable, fall back to Stop with a
   per-session overwrite.
@@ -249,7 +255,8 @@ own.
 
 - 1 budget test
 - 2 new hooks (`session_log`, `protect_gates`); 3 existing hooks gain a log line
-- 1 new command (`/retro`) and 1 CLI subcommand (`harness retro`); 1 new recipe per provider adapter
+- 1 new command (`/retro`) and 1 CLI subcommand (`harness retro`); 1 new recipe per
+  provider adapter
 - 3 new `doctor` checks
 - ~15–20 lines across rules and agent texts, mostly in on-demand rule skills
 

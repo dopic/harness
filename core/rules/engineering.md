@@ -19,8 +19,9 @@ applies-to: [engineer, test-engineer, orchestrator]
   GitHub, never use a closing keyword (`Closes`/`Fixes`/`Resolves`): it moves the gate
   behind the orchestrator's back. `Refs #123` links without closing.
 - **One branch per item, named `<item-id>-<slug>`** (`123-expired-card`;
-  `AB123-expired-card` on Azure DevOps). The hooks read the item from it: a branch
-  without the id logs its guard firings and token spend against no item.
+  `AB123-expired-card` on Azure DevOps), optionally behind a `<type>/` prefix
+  (`refactor/123-…`). The hooks read the item from it: a branch without the id logs its
+  guard firings and token spend against no item.
 - **No toggle without a type and a death plan.** Every feature toggle follows
   `rules/toggles.md`. Implementing a toggle not declared on the item = scope not approved.
 - **No TODO without an item.** A TODO in code carries the work item ID of the debt it

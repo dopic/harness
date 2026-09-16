@@ -46,6 +46,17 @@ def test_a_resumed_session_counts_once_with_its_latest_totals():
                              "outlier": False}]
 
 
+def test_a_session_that_worked_on_two_items_counts_for_both():
+    """session-log.sh writes one line per (session, item): neither may supersede the other."""
+    out = retro_summary([], [session("s", "1", input=100), session("s", "2", input=40),
+                             session("s", "1", ts="2026-09-11T10:00:00+00:00", input=300),
+                             session("t", "2", input=60)],
+                        "2026-09-01")
+    assert out["items"] == [
+        {"item": "1", "sessions": 1, "cost_units": 300.0, "outlier": False},
+        {"item": "2", "sessions": 2, "cost_units": 100.0, "outlier": False}]
+
+
 def test_an_item_far_above_the_median_is_flagged():
     rows = [session("a", "1", input=100), session("b", "2", input=100),
             session("c", "3", input=100), session("d", "4", input=1000)]

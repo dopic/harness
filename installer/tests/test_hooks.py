@@ -65,6 +65,7 @@ def test_a_todo_without_an_item_is_handed_back(tmp_path):
 def test_a_todo_that_names_its_item_passes(tmp_path, line):
     p = write(tmp_path, "src/a.js", line + "\n")
     assert run("check-conventions.sh", p, tmp_path).returncode == 0
+    assert not (tmp_path / ".harness/log").exists()
 
 
 @pytest.mark.parametrize("line", [
@@ -138,6 +139,7 @@ def test_the_gate_blocks_when_fast_tests_fail(tmp_path):
 
 def test_the_gate_lets_a_green_tree_finish(tmp_path):
     assert stop_gate(tmp_path, '  test_fast: "true"').returncode == 0
+    assert log_lines(tmp_path) == []
 
 
 @pytest.mark.parametrize("line", ['  test_fast: "exit 1"', "  test_fast: 'exit 1'",
@@ -189,12 +191,29 @@ def test_a_raw_drawio_block_is_logged_under_its_own_rule(tmp_path):
     assert [line["rule"] for line in log_lines(tmp_path)] == ["raw-drawio"]
 
 
-@pytest.mark.parametrize("branch, item", [("AB45-login", "45"), ("main", None),
-                                          ("feature-123", None)])
+@pytest.mark.parametrize("branch, item", [("AB45-login", "45"), ("refactor/4249-x", "4249"),
+                                          ("main", None), ("feature-123", None),
+                                          ("release/v2", None)])
 def test_the_item_comes_from_the_branch_name_or_is_left_empty(tmp_path, branch, item):
     on_branch(tmp_path, branch)
     run("protect-compiled.sh", tmp_path / "CLAUDE.md", tmp_path)
     assert log_lines(tmp_path)[0]["item"] == item
+
+
+def test_a_session_in_a_worktree_logs_against_the_worktree_branch(tmp_path):
+    """CLAUDE_PROJECT_DIR stays on the main checkout; the payload `cwd` is where the
+    session works. The log stays in the main checkout: one log per repo."""
+    main, wt = tmp_path / "main", tmp_path / "wt"
+    on_branch(main, "main")
+    subprocess.run(["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t",
+                    "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init"],
+                   check=True)
+    subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", "-b", "123-x", str(wt)],
+                   check=True)
+    r = run("protect-compiled.sh", wt / "docs/c4.drawio", main, {"cwd": str(wt)})
+    assert r.returncode == 2
+    assert [line["item"] for line in log_lines(main)] == ["123"]
+    assert not (wt / ".harness").exists()
 
 
 def test_an_allowed_edit_leaves_no_log_behind(tmp_path):
@@ -225,15 +244,19 @@ def test_a_log_that_cannot_be_written_does_not_change_the_verdict(tmp_path):
 
 # ---------------------------------------------------------------- session log
 
-def assistant(msg_id, **usage):
-    return json.dumps({"type": "assistant", "message": {"id": msg_id, "usage": usage}})
+def assistant(msg_id, branch=None, **usage):
+    entry = {"type": "assistant", "message": {"id": msg_id, "usage": usage}}
+    if branch is not None:
+        entry["gitBranch"] = branch
+    return json.dumps(entry)
 
 
-def end_session(project_dir, transcript, session_id="s1"):
+def end_session(project_dir, transcript, session_id="s1", cwd=None):
+    payload = {"session_id": session_id, "transcript_path": str(transcript), "reason": "other"}
+    if cwd is not None:
+        payload["cwd"] = str(cwd)
     return subprocess.run(["bash", str(HOOKS / "session-log.sh")],
-                          input=json.dumps({"session_id": session_id,
-                                            "transcript_path": str(transcript),
-                                            "reason": "other"}),
+                          input=json.dumps(payload),
                           capture_output=True, text=True,
                           env={"PATH": "/usr/bin:/bin:/usr/local/bin",
                                "CLAUDE_PROJECT_DIR": str(project_dir)})
@@ -256,6 +279,33 @@ def test_a_session_logs_its_tokens_once_per_response_subagents_included(tmp_path
     [line] = log_lines(tmp_path, "sessions.jsonl")
     assert (line["item"], line["session"]) == ("9", "s1")
     assert line["tokens"] == {"input": 11, "cache_write": 30, "cache_read": 100, "output": 7}
+
+
+def test_session_tokens_are_split_by_the_branch_each_response_was_written_on(tmp_path):
+    """A session that moves between items, or into a worktree, spends on each of them.
+    A response with no parseable branch goes to the branch of the payload `cwd`."""
+    on_branch(tmp_path, "main")
+    wt = tmp_path / "wt"
+    on_branch(wt, "AB7-fallback")
+    transcript = tmp_path / "t/s1.jsonl"
+    transcript.parent.mkdir()
+    transcript.write_text("\n".join([
+        assistant("m1", "123-expired-card", input_tokens=10, output_tokens=1),
+        assistant("m1", "123-expired-card", input_tokens=10, output_tokens=1),
+        assistant("m2", "refactor/4249-x", input_tokens=3),
+        assistant("m3", "123-expired-card", cache_read_input_tokens=50),
+        assistant("m4", input_tokens=2),
+        assistant("m5", "main", output_tokens=4),
+    ]) + "\n")
+    assert end_session(tmp_path, transcript, cwd=wt).returncode == 0
+    lines = log_lines(tmp_path, "sessions.jsonl")
+    assert {line["item"]: line["tokens"] for line in lines} == {
+        "123": {"input": 10, "cache_write": 0, "cache_read": 50, "output": 1},
+        "4249": {"input": 3, "cache_write": 0, "cache_read": 0, "output": 0},
+        "7": {"input": 2, "cache_write": 0, "cache_read": 0, "output": 0},
+        None: {"input": 0, "cache_write": 0, "cache_read": 0, "output": 4},
+    }
+    assert len(lines) == 4 and {line["session"] for line in lines} == {"s1"}
 
 
 def test_a_missing_transcript_logs_nothing_and_never_fails(tmp_path):

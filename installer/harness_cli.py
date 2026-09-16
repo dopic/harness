@@ -1359,7 +1359,9 @@ def cost_units(tokens: dict) -> float:
 
 def retro_summary(sensors: list[dict], sessions: list[dict], since: str) -> dict:
     """What `/retro` reads instead of counting by itself: hook firings by rule, and the
-    cost of each item with the ones far above the window's median flagged."""
+    cost of each item with the ones far above the window's median flagged. A session log
+    line covers one (session, item) pair: a session that worked on two items spends on
+    both, and an item's `sessions` is the number of distinct sessions that spent on it."""
     firings: dict[tuple[str, str], dict] = {}
     for row in sensors:
         if str(row.get("ts", "")) < since:
@@ -1371,10 +1373,11 @@ def retro_summary(sensors: list[dict], sessions: list[dict], since: str) -> dict
         if row.get("item"):
             f["items"].add(str(row["item"]))
 
-    latest: dict[str, dict] = {}   # totals are cumulative per session: the last line wins
+    # Totals are cumulative per (session, item): the last line of each pair wins.
+    latest: dict[tuple[str, str], dict] = {}
     for row in sessions:
         if str(row.get("ts", "")) >= since and row.get("session"):
-            latest[str(row["session"])] = row
+            latest[(str(row["session"]), str(row.get("item") or ""))] = row
     items: dict[str, dict] = {}
     for row in latest.values():
         name = str(row["item"]) if row.get("item") else None
