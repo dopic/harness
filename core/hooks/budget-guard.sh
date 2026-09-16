@@ -11,13 +11,13 @@ root="${CLAUDE_PROJECT_DIR:-.}"
 # One python run per tool call decides; everything slow happens only when it denies.
 # shellcheck disable=SC2016  # the python source must reach the interpreter verbatim
 verdict=$(printf '%s' "$input" | python3 -c '
-import json, subprocess, sys
+import fcntl, json, os, subprocess, sys, tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
-from hooklib import (add_usage, ceiling, cost_units, earlier_cost, item_from_branch,
-                     read_new_lines, tokens_by_item, transcripts)
+from hooklib import (add_usage, ceiling, cost_units, earlier_cost, is_item_comment,
+                     item_from_branch, read_new_lines, tokens_by_item, transcripts)
 
 log = Path(sys.argv[2]) / ".harness/log"
 try:
@@ -30,8 +30,7 @@ session, transcript = d.get("session_id") or "", d.get("transcript_path") or ""
 if limit is None or not session or not Path(transcript).is_file():
     sys.exit(0)
 command = (d.get("tool_input") or {}).get("command") or ""
-if any(c in command for c in ("gh issue comment", "gh pr comment", "glab issue note",
-                              "glab mr note", "--discussion")):
+if is_item_comment(command):
     sys.exit(0)             # reporting on the item is exactly what the agent must still do
 branch = subprocess.run(["git", "-C", d.get("cwd") or sys.argv[2], "symbolic-ref", "--short",
                          "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -40,15 +39,24 @@ if not item:
     sys.exit(0)
 
 # Incremental: each call reads only what the transcripts gained since the previous call.
+# Locked + written atomically: concurrent subagent tool calls in the same session must
+# not read-modify-write the cache over each other and drop an update.
 cache_path = log / f".budget-{session}.json"
-try:
-    cache = json.loads(cache_path.read_text())
-except (ValueError, OSError):
-    cache = {"offsets": {}, "seen": {}}
-for f in transcripts(transcript, session):
-    rows, cache["offsets"][str(f)] = read_new_lines(f, cache["offsets"].get(str(f), 0))
-    add_usage(rows, f.name, cache["seen"], item)
-cache_path.write_text(json.dumps(cache))
+lock_path = log / f".budget-{session}.lock"
+with open(lock_path, "a+") as lock_f:
+    fcntl.flock(lock_f, fcntl.LOCK_EX)
+    try:
+        cache = json.loads(cache_path.read_text())
+    except (ValueError, OSError):
+        cache = {"offsets": {}, "seen": {}}
+    for f in transcripts(transcript, session):
+        rows, cache["offsets"][str(f)] = read_new_lines(f, cache["offsets"].get(str(f), 0))
+        add_usage(rows, f.name, cache["seen"], item)
+    fd, tmp_name = tempfile.mkstemp(dir=str(log), prefix=cache_path.name + ".")
+    with os.fdopen(fd, "w") as tmp_f:
+        tmp_f.write(json.dumps(cache))
+    os.replace(tmp_name, cache_path)
+    # the lock releases when `lock_f` closes at the end of this block
 
 weights = retro["cost_weights"]
 sessions = []

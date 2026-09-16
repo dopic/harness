@@ -457,6 +457,11 @@ def test_commenting_on_the_item_is_still_allowed_over_budget(tmp_path):
     assert guard(tmp_path, t, 'gh issue comment 7 --body "stopping: over budget"').returncode == 0
 
 
+def test_a_comment_chained_to_another_command_is_still_denied(tmp_path):
+    t = budget_repo(tmp_path, earlier=200, running=150)
+    assert guard(tmp_path, t, "gh issue comment 7 --body x && ls").returncode == 2
+
+
 @pytest.mark.parametrize("kwargs", [{"items": 4}, {"age_days": 15}, {"median": 0.0},
                                     {"branch": "main"}])
 def test_no_trustworthy_history_or_no_item_means_no_ceiling(tmp_path, kwargs):

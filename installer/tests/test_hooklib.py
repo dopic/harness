@@ -61,3 +61,29 @@ def test_earlier_cost_takes_each_other_session_once_at_its_latest_total():
             {"item": "8", "session": "a", "tokens": {"input": 999}},
             {"item": "7", "session": "now", "tokens": {"input": 999}}]
     assert hooklib.earlier_cost(rows, "7", "now", w) == 30 + 10
+
+
+def test_a_naive_computed_at_is_treated_as_utc():
+    now = datetime.now(timezone.utc)
+    naive = now.replace(tzinfo=None).isoformat()
+    assert hooklib.ceiling(retro(computed_at=naive), now) == 300
+
+
+@pytest.mark.parametrize("command", [
+    'gh issue comment 7 --body "stop"',
+    "gh pr comment 3 -R o/r --body-file - <<'MD'\nbody; with | symbols && more\nMD",
+    'az boards work-item update --id 7 --discussion "stop"',
+])
+def test_is_item_comment_allows_a_real_item_comment(command):
+    assert hooklib.is_item_comment(command) is True
+
+
+@pytest.mark.parametrize("command", [
+    'gh issue comment 7 --body x && rm -rf /tmp/x',
+    'ls; gh issue comment 7 --body x',
+    "gh issue comment 7 --body-file - <<'MD'\nx\nMD\nrm -rf /tmp/x",
+    'echo --discussion',
+    'gh issue list',
+])
+def test_is_item_comment_denies_anything_else(command):
+    assert hooklib.is_item_comment(command) is False
