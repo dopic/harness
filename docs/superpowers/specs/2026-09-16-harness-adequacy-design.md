@@ -1,7 +1,8 @@
 # Harness adequacy roadmap — design
 
-**Date:** 2026-09-16 · **Status:** Approved design · SP0 implemented, SP1–SP4 design only ·
-**Target:** the core (`core/` + `installer/`), i.e. every repo that installs the harness.
+**Date:** 2026-09-16 · **Status:** Approved design · SP0 and SP1 implemented, SP2–SP5
+design only · **Target:** the core (`core/` + `installer/`), i.e. every repo that installs
+the harness.
 
 ## Why
 
@@ -12,7 +13,7 @@ skills, a short `CLAUDE.md`), sensors at every point of the change lifecycle (Cl
 hooks → lefthook → CI → reviewer agents), state upstream, and a behaviour harness that
 separates who writes the spec from who makes it pass.
 
-Six gaps remain. This roadmap closes the four worth closing, and adds a guard against
+Seven gaps remain. This roadmap closes the five worth closing, and adds a guard against
 the failure mode every harness drifts into: bloat.
 
 | Gap | Closed by |
@@ -21,7 +22,8 @@ the failure mode every harness drifts into: bloat.
 | No measurement of what agents cost or where they get blocked | SP1 (minimal) |
 | Architecture is checked only by a reviewer's attention | SP2 |
 | No human checkpoint on the plan; the human gates are prose, not enforced | SP3 |
-| ADR review dates are never checked; sessions don't resume cleanly | SP4 |
+| ADR review dates are never checked | SP4 |
+| No loop: the human starts every iteration, "done" is the agent's own claim, nothing stops a loop that no longer progresses, sessions don't resume cleanly | SP5 |
 | Nothing stops the always-loaded context from growing | SP0 |
 
 ## Design constraint: no bloat
@@ -44,8 +46,10 @@ Explicitly rejected, so they are not re-proposed later:
 - A `harness sweep` command for dead code / dependencies — the repo's own tools
   (dependabot and kin) own that.
 - A `harness:plan-review` label — the marker-comment pattern already exists.
-- A hard cost envelope that kills a session — in interactive Claude Code it is friction;
-  `/retro` flags outliers instead.
+- A hard cost envelope on by default — in interactive Claude Code it is friction; `/retro`
+  flags outliers instead. SP5 adds one only as an opt-in guard for unattended loops.
+- Items developed in parallel worktrees — the bottleneck is the human's review bandwidth,
+  not the agent; one item per repo stays an invariant.
 - Automated behavioural evals of the agents on core changes — possible later, not now.
 
 ## Roadmap
@@ -60,7 +64,8 @@ SP0 changes neither, so it does not. No SP depends on a later one.
 | SP1 | Steering loop: hook firing log, session token line, `[blocker:<category>]`, `/retro` | hook specs, provider verbs, the gate |
 | SP2 | Fitness functions: `test-suites[].protects` | suite↔stage contract, `doctor` |
 | SP3 | Impact map, plan approval on risky items, `protect_gates` hook | marker comments, hook specs |
-| SP4 | Expired ADR review dates in `doctor`; session resume/stop routine in `/dev` | toggle expiry check, upstream comments |
+| SP4 | Expired ADR review dates in `doctor` | toggle expiry check |
+| SP5 | Loop: resume/stop routine, heartbeat recipes, `harness done-check`, no-progress and opt-in budget guards, loop health in `/retro` | `/dev`, gate labels, sensor log, `harness retro` |
 
 ---
 
@@ -222,7 +227,7 @@ its own.
 
 ---
 
-## SP4 · Hygiene and continuity
+## SP4 · Hygiene
 
 ### Expired reviews in `doctor`
 
@@ -233,31 +238,130 @@ Mirroring the expired-toggle check:
 
 Both fail `doctor`, listing the offending ADRs and risk-acceptance blocks.
 
-### Session continuity in `/dev`
+(Session continuity moved to SP5: an unattended loop depends on it.)
 
-Two short instructions for the orchestrator, applied to whoever it dispatches:
+**Done when:** `doctor` tests cover past, future and Superseded ADRs, and a past
+`**Re-read on**` date on a risk-acceptance block; SP0 budget holds without raising a
+ceiling, or with a ceiling commit of its own.
+
+---
+
+## SP5 · Loop
+
+"Loop engineering is replacing yourself as the person who prompts the agent. You design
+the system that does it instead." (Addy Osmani, *Loop engineering*.) The harness already
+has the body of that loop — maker and checker are different agents, state lives upstream,
+the human gate decides what may be worked on. What it lacks is the heartbeat, an exit
+condition the maker does not grade, and the brakes an unattended loop needs.
+
+### Precondition
+
+One `/dev` and one `/retro` run end to end, by hand, on a real harness-managed repo
+(this closes SP1's open done-criterion). Automating an unvalidated cycle only multiplies
+its mistakes while nobody watches. Everything below except the heartbeat is useful — and
+shippable — before that validation; the heartbeat is enabled only after it.
+
+The design is organised by the five components of a harness (reference: *Harness
+engineering (consolidado)*): every pillar gets what the loop needs, nothing more.
+
+### 1 · Context — each iteration starts cold
+
+Two instructions for the orchestrator, applied to whoever it dispatches:
 
 - **Resuming an item already `in-dev`:** read the latest progress comment, the
   scenario→spec map and the branch's `git log`; run `commands.test_fast` before changing
-  anything, so a broken state left by the previous session is fixed first, not built on.
-- **Stopping with the item still open:** comment on the item — done / next / blockers.
+  anything, so a broken state left by the previous iteration is fixed first, not built on.
+- **Stopping with the item still open** (any reason — budget, no progress, end of
+  session): comment on the item — done / next / blockers.
 
 State stays upstream; no local progress file.
 
-**Done when:** `doctor` tests cover past, future and Superseded ADRs, and a past
-`**Re-read on**` date on a risk-acceptance block; the `/dev` and orchestrator texts carry
-the routine; SP0 budget holds without raising a ceiling, or with a ceiling commit of its
-own.
+### 2 · Tools and execution — the heartbeat
+
+No new code and no new command:
+
+- `/dev` without an argument already takes the next `harness:approved` item. It gains one
+  line: *no approved item → say so and stop* (an idle heartbeat must be cheap).
+- The `harness:in-dev` label is the lock: the orchestrator sets it before any other work,
+  so a second run never picks the same item. The race window (two runs reading the queue
+  in the same seconds) is accepted and stated; one item per repo remains the invariant.
+- README gains a short "Running the loop" section with the three triggers, all native to
+  Claude Code: attended `/loop /dev` in a session; unattended `claude -p "/dev"` from cron
+  or CI; `/schedule` for cloud routines. *To verify in the SP5 plan:* custom slash
+  commands in `claude -p`, and provider auth in the unattended environments.
+
+The human gate is the throttle: the loop only ever works on what Douglas approved.
+
+### 3 · Verification — an exit the maker does not grade, and brakes
+
+**`harness done-check <item>`** — a CLI subcommand the orchestrator must pass before it
+sets `harness:done`. It checks deterministically what can be checked, and says so for the
+rest:
+
+- the latest verdict marker per reviewer is `approved-by` for both reviewers;
+- no unresolved review thread on the item's PR;
+- every check on the PR's head commit succeeded;
+- the scenario→spec map covers every `Scenario:` in the item body (the test-engineer's
+  map comment gains a `[harness:spec-map]` marker so it can be found and parsed).
+
+Exit 0 = done; non-zero lists what is missing. Implemented for GitHub first (the validated
+adapter); on other providers it exits with "not supported" and the orchestrator falls back
+to the prose definition of done — explicitly, in its closing comment. Toggles and ADR
+updates stay prose.
+
+**No-progress guard** — `sensor_log` learns the `session_id` (it is in every hook
+payload). When the same hook, rule and file fire for the third time in one session, the
+hook's message changes from "fix it" to "stop: this is the third attempt — comment on the
+item what you tried, and end the iteration". The firing is logged as `no-progress`.
+
+**Budget guard (opt-in)** — a PreToolUse hook (`budget-guard.sh`, spec row `budget_guard`,
+default **off**, under the existing `hooks:` section) denies further tool calls once the
+current item's cost — earlier sessions from `sessions.jsonl` plus the running session —
+exceeds 3× the median item cost of the last 90 days. With fewer than 5 items of history
+there is no ceiling, so no magic number enters `harness.yaml`. The denial message tells
+the agent to comment on the item and stop; it is logged as `budget-exceeded`.
+*To verify in the SP5 plan:* reading the running session incrementally (byte offset
+cache) so the guard stays well under ~50 ms per tool call on long sessions.
+
+### 4 · Observability — see what the loop did without reading transcripts
+
+- Sensor lines gain `session`; `no-progress`, `budget-exceeded` and `done-check-failed`
+  become rules in `sensors.jsonl` like any other firing.
+- The closing comment on the item gains *what to read*: the files and decisions that
+  matter most — the answer to comprehension debt, one line in the definition of done.
+
+### 5 · Continuous evaluation — does the loop get better or worse
+
+- `/retro` runs weekly via `/schedule` (documented, no code).
+- `harness retro` adds per-item counts of `no-progress`, `budget-exceeded` and
+  `done-check-failed`, so `/retro` can rank loop failures alongside review blockers.
+
+### Order
+
+Precondition (manual validation) → 3 (verification) → 1 (context) → 4 (observability)
+→ 2 (heartbeat) → 5 (evaluation). The heartbeat is last on purpose.
+
+**Done when:** `harness done-check` has unit tests over recorded `gh` JSON (approved,
+changes requested, open thread, failing check, uncovered scenario, unsupported provider);
+hook tests cover the third firing and the budget guard (off by default; no history → no
+ceiling; over the ceiling → denied and logged); `harness retro` tests cover the new counts;
+the orchestrator, test-engineer and `/dev` texts carry the routine, the lock, the marker
+and *what to read*; the README documents the triggers; one real unattended iteration ran
+after the precondition; SP0 budget holds without raising a ceiling, or with a ceiling
+commit of its own.
 
 ---
 
 ## Footprint of the whole roadmap
 
 - 1 budget test
-- 2 new hooks (`session_log`, `protect_gates`); 3 existing hooks gain a log line
-- 1 new command (`/retro`) and 1 CLI subcommand (`harness retro`); 1 new recipe per
-  provider adapter
+- 3 new hooks (`session_log`, `protect_gates`, `budget_guard` opt-in); 3 existing hooks
+  gain a log line and the no-progress message
+- 1 new command (`/retro`) and 2 CLI subcommands (`harness retro`, `harness done-check`);
+  1 new recipe per provider adapter
 - 3 new `doctor` checks
-- ~15–20 lines across rules and agent texts, mostly in on-demand rule skills
+- ~25–30 lines across rules, agent and command texts, mostly in on-demand rule skills
+- 1 README section ("Running the loop"); the heartbeat itself uses Claude Code's own
+  triggers
 
 Zero new agents, zero new gate labels, zero new `harness.yaml` sections.
