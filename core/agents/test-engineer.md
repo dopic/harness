@@ -18,8 +18,10 @@ the engineer owns the unit TDD cycle.
 2. Write one executable spec per scenario, in the stack's BDD framework
    (`harness.yaml → bdd_frameworks`), on a branch. Specs must FAIL for the right
    reason (missing behavior — not compile errors or broken fixtures).
-3. Deliver: the branch, plus the **scenario → spec file/name map** as a comment on the
-   item. This map is the engineer's checklist and the orchestrator's evidence.
+3. Deliver: the branch, plus the **scenario → spec map** as a comment on the item that
+   starts with `[harness:spec-map]`, one line per scenario:
+   `- <scenario title, exactly as in the item> → <spec file>::<spec name>`. It is the
+   engineer's checklist and the evidence `harness done-check` reads.
 
 ## Hard limits
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""harness CLI — init | install | update | doctor | retro.
+"""harness CLI — init | install | update | doctor | retro | done-check.
 
 Compiles the tool-agnostic core/ into a target tool's format (currently: claude-code).
 The core is the single source of truth; compiled artifacts are build output and are
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import shutil
 import statistics
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
@@ -1411,6 +1412,134 @@ def cmd_retro(args: argparse.Namespace) -> None:
                                    read_jsonl(log / "sessions.jsonl"), since), indent=2))
 
 
+# ---------------------------------------------------------------- done-check
+
+REVIEWERS = ("code-reviewer", "security-reviewer")
+SCENARIO = re.compile(r"^\s*Scenario(?: Outline)?:\s*(.+?)\s*$", re.M)
+SPEC_MAP = "[harness:spec-map]"
+APPROVED_BY = re.compile(r"^\[harness:approved-by:([a-z-]+)\]")
+CHANGES_BY = re.compile(r"^\[harness:changes-requested\]\s*by\s+([a-z-]+)")
+CHECKS_OK = {"pass", "skipping"}
+
+
+def load_hooklib(harness_root: Path):
+    """core/hooks/hooklib.py — the branch→item rule lives there once, for hooks and CLI."""
+    spec = importlib.util.spec_from_file_location("hooklib",
+                                                   harness_root / "core/hooks/hooklib.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def pr_for_item(prs: list[dict], item: str, item_from_branch) -> dict | None:
+    """The most recently updated PR whose head branch names the item."""
+    mine = [p for p in prs if item_from_branch(p.get("headRefName")) == item]
+    return max(mine, key=lambda p: p.get("updatedAt") or "", default=None)
+
+
+def done_problems(item_body: str, item_comments: list[dict], pr: dict | None,
+                   threads: list[dict], checks: list[dict]) -> list[str]:
+    """What still stands between the item and harness:done, as far as it can be decided
+    without judgment. Empty means done. Toggles and ADR updates stay the orchestrator's."""
+    problems = []
+    if pr is None:
+        return ["no PR found whose branch names this item ([type/]<item-id>-<slug>)"]
+    if pr.get("reviewDecision") != "APPROVED":       # native reviews, when a machine account reviews
+        verdict: dict[str, str] = {}
+        for r in pr.get("reviews") or []:           # chronological: the latest marker wins
+            body = (r.get("body") or "").strip()
+            if m := APPROVED_BY.match(body):
+                verdict[m.group(1)] = "approved"
+            elif m := CHANGES_BY.match(body):
+                verdict[m.group(1)] = "changes requested"
+        for who in REVIEWERS:
+            if verdict.get(who) != "approved":
+                problems.append(f"{who}: {verdict.get(who, 'no verdict')}")
+    open_threads = sum(1 for t in threads if not t.get("isResolved"))
+    if open_threads:
+        problems.append(f"{open_threads} unresolved review thread(s) on PR #{pr.get('number')}")
+    if not checks:
+        problems.append(f"no checks ran on PR #{pr.get('number')}")
+    bad = sorted(f"{c.get('name')} ({c.get('bucket')})" for c in checks
+                 if c.get("bucket") not in CHECKS_OK)
+    if bad:
+        problems.append("checks not green: " + ", ".join(bad))
+    scenarios = SCENARIO.findall(item_body or "")
+    if scenarios:
+        maps = [c.get("body") or "" for c in item_comments if SPEC_MAP in (c.get("body") or "")]
+        if not maps:
+            problems.append(f"no {SPEC_MAP} comment on the item")
+        else:
+            missing = [t for t in scenarios if t not in maps[-1]]
+            if missing:
+                problems.append("scenarios without a spec in the map: " + "; ".join(missing))
+    return problems
+
+
+def gh_json(*args: str) -> object:
+    """`gh` output as JSON. `gh pr checks` exits non-zero while checks fail or are pending,
+    with the JSON still on stdout — so stdout decides, not the exit code."""
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        if "no checks reported" in r.stderr:
+            return []
+        fail(f"gh {' '.join(args[:2])}: {last_line(r.stderr) or 'no JSON output'}")
+        return None
+
+
+def cmd_done_check(args: argparse.Namespace) -> None:
+    repo = Path(args.repo).resolve()
+    cfg = load_config(repo)
+    kind = cfg.get("provider", {}).get("kind")
+    if kind != "github":
+        print(f"done-check: not supported for provider '{kind}' yet — apply the definition of "
+              "done by hand and say so in the closing comment.", file=sys.stderr)
+        sys.exit(2)
+    slug, item = repo_slug(cfg), str(args.item).lstrip("#")
+    hooklib = load_hooklib(find_core(args.core, cfg))
+    issue = gh_json("issue", "view", item, "-R", slug, "--json", "body,comments")
+    prs = gh_json("pr", "list", "-R", slug, "--state", "all", "--limit", "200",
+                  "--json", "number,headRefName,updatedAt")
+    pr = pr_for_item(prs, item, hooklib.item_from_branch)
+    threads, checks = [], []
+    if pr:
+        pr = {**pr, **gh_json("pr", "view", str(pr["number"]), "-R", slug,
+                              "--json", "number,reviewDecision,reviews")}
+        owner, name = slug.split("/", 1)
+        q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){"
+             "pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved}}}}}")
+        threads = gh_json("api", "graphql", "-f", f"query={q}", "-f", f"o={owner}",
+                          "-f", f"r={name}", "-F", f"n={pr['number']}")[
+                              "data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+        checks = gh_json("pr", "checks", str(pr["number"]), "-R", slug,
+                         "--json", "name,bucket")
+    problems = done_problems(issue.get("body", ""), issue.get("comments") or [], pr,
+                             threads, checks)
+    if not problems:
+        print(f"item #{item}: done")
+        return
+    print(f"item #{item}: not done")
+    for p in problems:
+        print(f"  - {p}")
+    log_sensor(repo, "done-check", "done-check-failed", item)
+    sys.exit(1)
+
+
+def log_sensor(repo: Path, hook: str, rule: str, item: str | None) -> None:
+    """The CLI's own line in the sensor log, same format as the hooks' (sensor-log.sh)."""
+    try:
+        p = repo / LOG_DIR / "sensors.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a") as f:
+            f.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                "item": item, "session": None, "hook": hook, "rule": rule,
+                                "file": None}) + "\n")
+    except OSError:
+        pass
+
+
 # ---------------------------------------------------------------- main
 
 def main() -> None:
@@ -1448,6 +1577,11 @@ def main() -> None:
 
     p = sub.add_parser("doctor", help="config, auth, drift and contract checks")
     p.set_defaults(fn=cmd_doctor)
+
+    p = sub.add_parser("done-check",
+                       help="is an item done? reviews, threads, checks, spec map (GitHub)")
+    p.add_argument("item", help="work item id")
+    p.set_defaults(fn=cmd_done_check)
 
     p = sub.add_parser("retro", help="aggregate the local sensor and session logs (JSON)")
     p.add_argument("--days", type=int, default=30, help="window, in days (default: 30)")
