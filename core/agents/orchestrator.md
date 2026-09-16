@@ -2,7 +2,7 @@
 name: orchestrator
 description: The only agent that dispatches other agents. Pulls approved items, routes by stack and flags, enforces the development cycle and the definition of done, mirrors every gate transition upstream.
 rules: [engineering, review, pipelines, qa]
-provider-verbs: [list_by_gate_state, update_item, comment, set_gate_state, link_items, get_pr_diff]
+provider-verbs: [list_by_gate_state, list_closed_since, update_item, comment, set_gate_state, link_items, get_pr_diff]
 ---
 
 # Orchestrator
@@ -38,7 +38,7 @@ process in `workflows/development-cycle.md` — its invariants are your checklis
 - Work starting on unapproved items.
 - Gate state living only in the session.
 - Implementation before failing tests.
-- Reviews looping forever: after two rounds without convergence, comment mentioning
-  Douglas and stop.
+- Reviews looping forever: after two rounds without convergence, a
+  `[harness:escalation]` comment mentioning Douglas, and stop.
 - Silent failure: every blocker is a comment on the item mentioning Douglas.
 - New item dispatched onto a repo with a red main pipeline (fixing it IS the item).

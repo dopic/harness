@@ -50,6 +50,25 @@ az boards query --wiql "SELECT [System.Id],[System.Title],[System.WorkItemType] 
  AND [System.TeamProject] = @project ORDER BY [System.ChangedDate] ASC"
 ```
 
+### list_closed_since
+Not yet validated end to end — confirm the `az devops invoke` route parameters on first
+use and correct this recipe if they differ.
+```bash
+az boards query --wiql "SELECT [System.Id],[System.Title] FROM WorkItems \
+ WHERE [System.Tags] CONTAINS 'harness:done' AND [System.ChangedDate] >= '<YYYY-MM-DD>' \
+ AND [System.TeamProject] = @project"
+az repos pr list --repository "{provider.repository}" --status completed --top 200 \
+  --query "[?closedDate >= '<YYYY-MM-DD>'].{id:pullRequestId,title:title}"
+az devops invoke --area wit --resource comments --api-version 7.1-preview \
+  --route-parameters project="{provider.project}" workItemId=<ID>
+az devops invoke --area git --resource pullRequestThreads --api-version 7.1 \
+  --route-parameters project="{provider.project}" \
+  repositoryId="{provider.repository}" pullRequestId=<PR>
+# needs-revision rounds: updates whose System.Tags newValue gains harness:needs-revision
+az devops invoke --area wit --resource updates --api-version 7.1 \
+  --route-parameters project="{provider.project}" id=<ID>
+```
+
 ### create_pr
 ```bash
 az repos pr create --repository "{provider.repository}" \

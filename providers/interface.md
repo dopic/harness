@@ -14,6 +14,7 @@ vocabulary mapping), not code — the executing agent runs the recipe's commands
 | `set_gate_state(id, state)` | move between `harness:*` gate tags (remove old, add new) |
 | `link_items(id, related_id, relation)` | parent/child, relates-to, removal-item |
 | `list_by_gate_state(state)` | items currently in a gate state |
+| `list_closed_since(date)` | items and PRs closed on or after `date`, with their comments — `/retro`'s upstream signal |
 | `create_pr(source, target, title, body, item_id)` | PR/MR linked to the item |
 | `get_pr_diff(pr_id)` | full diff for review |
 | `request_changes(pr_id, body)` / `approve(pr_id, body)` | formal review verdict |

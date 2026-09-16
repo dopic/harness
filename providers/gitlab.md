@@ -10,4 +10,6 @@ in phase 3. CLI: `glab`.
   `list_by_gate_state` → `glab issue list --label harness:approved`;
   `create_pr` → `glab mr create`; `get_pr_diff` → `glab mr diff`;
   `request_changes/approve` → `glab mr note` + `glab mr approve`.
+- `list_closed_since` → `glab issue list --closed` / `glab mr list --merged`, filtered by
+  date, + `glab issue view --comments` / `glab mr view --comments`.
 - Auth check: `glab auth status`.

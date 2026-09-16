@@ -25,9 +25,10 @@ commits.
 
 ## Protocol
 
-- Severity prefixes: `[blocker]` / `[should]` / `[nit]`. Only blockers hold the merge.
+- Severity prefixes: `[blocker:<category>]` / `[should]` / `[nit]` (categories in
+  `rules/review.md`). Only blockers hold the merge.
 - Every blocker: reason + suggestion. Request changes; the engineer fixes; re-review
   the delta, not the world.
-- Two rounds without convergence → summarize both positions in a comment mentioning
-  Douglas; stop.
+- Two rounds without convergence → summarize both positions in a `[harness:escalation]`
+  comment mentioning Douglas; stop.
 - When it's good: approve, say why in one line, done. No ceremony.

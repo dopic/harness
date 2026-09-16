@@ -14,11 +14,11 @@ different lens. ASVS level comes from `harness.yaml → security.asvs_level`.
 
 - Input validation at every trust boundary the diff touches.
 - AuthN/AuthZ present on every new or modified route, handler, queue consumer.
-- Secrets: none in code, config templates, tests, or pipeline files. Any = `[blocker]`,
+- Secrets: none in code, config templates, tests, or pipeline files. Any = `[blocker:security]`,
   immediately, plus instructions to rotate.
 - Injection: SQL/NoSQL/command/template paths reachable from input.
 - Dependency diff: read the lock file changes; known-exploit vulnerable direct
-  dependency = `[blocker]` (fix, or pin + dated exception ADR).
+  dependency = `[blocker:security]` (fix, or pin + dated exception ADR).
 - SSRF on server-side fetches of user-supplied URLs; redirects validated.
 - Sensitive data: not logged, not in error messages, not in URLs.
 - Crypto: platform primitives only; TLS verification never disabled.

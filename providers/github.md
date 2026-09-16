@@ -112,6 +112,21 @@ gh issue list -R "$REPO" --label "harness:approved" --state open --limit 200 \
 # repeated --label is AND. Default --limit is 30 — always pass it explicitly.
 ```
 
+### list_closed_since
+```bash
+SINCE=<YYYY-MM-DD>
+gh issue list -R "$REPO" --state closed --search "closed:>=$SINCE" --limit 200 \
+  --json number,title,url
+gh pr list -R "$REPO" --state merged --search "merged:>=$SINCE" --limit 200 \
+  --json number,title,url
+gh issue view <N> -R "$REPO" --json comments --jq '.comments[].body'
+gh pr view <PR> -R "$REPO" --json reviews,comments --jq '.reviews[].body, .comments[].body'
+gh api "repos/$REPO/pulls/<PR>/comments" --paginate --jq '.[].body'   # line comments
+# needs-revision rounds on an item:
+gh api "repos/$REPO/issues/<N>/events" --paginate \
+  --jq '[.[] | select(.event == "labeled" and .label.name == "harness:needs-revision")] | length'
+```
+
 ### create_pr
 ```bash
 gh pr create -R "$REPO" --base main --head "<branch>" \

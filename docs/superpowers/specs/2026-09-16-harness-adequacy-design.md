@@ -40,8 +40,7 @@ Explicitly rejected, so they are not re-proposed later:
 
 - Per-tool-call traces — the Claude Code transcript already has them, and nobody reads a
   JSONL of thousands of lines.
-- A run-event schema file and a `harness report` command — a documented line format in
-  the hook is enough; `/retro` is the only consumer.
+- A run-event schema file — a documented line format in each hook is enough.
 - A `harness sweep` command for dead code / dependencies — the repo's own tools
   (dependabot and kin) own that.
 - A `harness:plan-review` label — the marker-comment pattern already exists.
@@ -125,6 +124,11 @@ branch; the convention also makes branch↔item traceable for humans.
 
 ### `/retro [window]`
 
+Counting is not left to the agent: `harness retro --days N` aggregates the two local logs
+into JSON (firings by hook and rule; cost per item in relative cost units, with items
+above 3× the window's median flagged), tested in `installer/tests/test_retro.py`. The
+command consumes those numbers as given.
+
 A new command, run by the **orchestrator** (no new agent). The provider adapters gain
 one recipe: read the comments of items and PRs closed in a window.
 
@@ -145,8 +149,9 @@ gate. One proposal per run keeps the loop from generating a backlog nobody triag
 
 - Hook tests assert the log line on firing and its absence on pass; a log write failure
   does not change the exit code.
-- `/retro` against a fixture with synthetic upstream data and logs produces the report
-  and exactly one proposed item.
+- `harness retro` is covered by unit tests on synthetic logs; the `/retro` command text
+  is validated by running it once on a real repo (agent behaviour is not auto-tested —
+  see "Explicitly rejected").
 - SP0 budget holds without raising a ceiling, or with a ceiling commit of its own.
 
 ---
@@ -244,7 +249,7 @@ own.
 
 - 1 budget test
 - 2 new hooks (`session_log`, `protect_gates`); 3 existing hooks gain a log line
-- 1 new command (`/retro`); 1 new recipe per provider adapter
+- 1 new command (`/retro`) and 1 CLI subcommand (`harness retro`); 1 new recipe per provider adapter
 - 3 new `doctor` checks
 - ~15–20 lines across rules and agent texts, mostly in on-demand rule skills
 

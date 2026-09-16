@@ -33,7 +33,8 @@ demand
    on the item explaining why (e.g., pure-infra task).
 5. An item does not close while: any review thread is open, any declared test suite
    lacks a pipeline stage, or the pipeline is red.
-6. Two review rounds without convergence → comment mentioning Douglas; stop.
+6. Two review rounds without convergence → `[harness:escalation]` comment mentioning
+   Douglas; stop.
 7. Any blocker becomes a comment on the item mentioning Douglas. Never fail silently.
 8. Rejection path: Douglas comments + tags `harness:needs-revision` → issue-writer
    re-reads the comment and rewrites; back to `harness:proposed`.
