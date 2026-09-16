@@ -110,7 +110,7 @@ Tests for the CLI and the hook scripts live in `installer/tests/`:
 
 ```bash
 pip install -e './installer[dev]'
-pytest installer                    # 75 cases: the CLI's pure functions + the hooks
+pytest installer                    # 80 cases: the CLI, the hooks, the context budget
 ruff check installer core
 shellcheck core/hooks/*.sh
 ```
@@ -120,13 +120,17 @@ alongside the SAST, dependency and secret scans the pipeline rule demands of eve
 and at commit/push time via `lefthook.yml`. Neither file is compiled — this repo has no
 `harness.yaml` — so both are hand-written and owned here.
 
-Two deliberate choices in them, so they don't get "fixed" later:
+Three deliberate choices in them, so they don't get "fixed" later:
 
 - **Ruff's rule set is pinned in `[tool.ruff.lint] select`,** not inherited. The default
   set grows between releases (0.9 → 0.16 added seven rules this code trips over), and a
   lint gate whose verdict depends on when it ran is not a gate.
 - **No `ruff format`.** This codebase is hand-aligned; the formatter would flatten it.
   Adopting one is the owner's call, in its own commit.
+- **The compiled context has a budget** (`installer/tests/test_context_budget.py`):
+  `CLAUDE.md`, the largest agent, and the sum of skill and command descriptions, in
+  characters. They are loaded on every turn or dispatch, so growth is paid on every
+  item. A breach fails the suite; raising a ceiling is a commit of its own.
 
 Per-repo customization goes in `.harness/overrides/` (rules appended after core rules;
 overrides win). `harness update` recompiles from the current core without touching

@@ -51,8 +51,9 @@ Explicitly rejected, so they are not re-proposed later:
 
 ## Roadmap
 
-Each SP gets its own implementation plan, is shippable alone, and bumps `core/VERSION`
-and `harness_cli.__version__` together (minor). No SP depends on a later one.
+Each SP gets its own implementation plan and is shippable alone. An SP that changes
+`core/` or the CLI bumps `core/VERSION` and `harness_cli.__version__` together (minor);
+SP0 changes neither, so it does not. No SP depends on a later one.
 
 | SP | Delivers | Reuses |
 |---|---|---|
@@ -70,11 +71,11 @@ and `harness_cli.__version__` together (minor). No SP depends on a later one.
 the harness loads on every turn or every dispatch:
 
 - the compiled `CLAUDE.md`;
-- each compiled agent file (preamble + body);
+- the largest compiled agent file (preamble + body), with every stack compiled;
 - the `description:` of every skill and command (these are matched on every turn).
 
-**Budget:** measured in lines and in characters (a stable proxy for tokens; no tokenizer
-dependency). The ceiling is the size at the time SP0 lands plus ~10% headroom, written as
+**Budget:** measured in characters (a stable proxy for tokens; no tokenizer dependency;
+lines added nothing characters don't already catch). The ceiling is the size at the time SP0 lands plus ~10% headroom, written as
 constants in the test. Raising a ceiling is a deliberate, reviewed change in its own
 commit — the point is that growth is a decision, never a side effect.
 
