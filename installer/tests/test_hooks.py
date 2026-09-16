@@ -200,16 +200,24 @@ def test_the_item_comes_from_the_branch_name_or_is_left_empty(tmp_path, branch, 
     assert log_lines(tmp_path)[0]["item"] == item
 
 
-def test_a_session_in_a_worktree_logs_against_the_worktree_branch(tmp_path):
-    """CLAUDE_PROJECT_DIR stays on the main checkout; the payload `cwd` is where the
-    session works. The log stays in the main checkout: one log per repo."""
-    main, wt = tmp_path / "main", tmp_path / "wt"
+def worktree(tmp_path, where, branch="123-x"):
+    """A main checkout plus one worktree of it: `inside` is Claude Code's own layout
+    (.claude/worktrees/<name>), `beside` a sibling directory."""
+    main = tmp_path / "main"
     on_branch(main, "main")
     subprocess.run(["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t",
                     "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init"],
                    check=True)
-    subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", "-b", "123-x", str(wt)],
+    wt = main / ".claude/worktrees" / branch if where == "inside" else tmp_path / "wt"
+    subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", "-b", branch, str(wt)],
                    check=True)
+    return main, wt
+
+
+def test_a_session_in_a_worktree_logs_against_the_worktree_branch(tmp_path):
+    """CLAUDE_PROJECT_DIR stays on the main checkout; the payload `cwd` is where the
+    session works. The log stays in the main checkout: one log per repo."""
+    main, wt = worktree(tmp_path, "beside")
     r = run("protect-compiled.sh", wt / "docs/c4.drawio", main, {"cwd": str(wt)})
     assert r.returncode == 2
     assert [line["item"] for line in log_lines(main)] == ["123"]
@@ -318,3 +326,43 @@ def test_malformed_session_end_input_is_survivable(tmp_path):
                        capture_output=True, text=True,
                        env={"PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(tmp_path)})
     assert r.returncode == 0
+
+
+# ---------------------------------------------------------------- worktrees
+
+# CLAUDE_PROJECT_DIR stays on the main checkout while a session edits files in a worktree.
+# Judging paths against it made both guards wave everything in a worktree through.
+
+@pytest.mark.parametrize("where", ["inside", "beside"])
+def test_a_compiled_artifact_in_a_worktree_is_protected_too(tmp_path, where):
+    main, wt = worktree(tmp_path, where)
+    r = run("protect-compiled.sh", wt / ".claude/agents/qa.md", main, {"cwd": str(wt)})
+    assert r.returncode == 2 and "harness update" in r.stderr
+    assert [(line["rule"], line["file"]) for line in log_lines(main)] == [
+        ("compiled-artifact", ".claude/agents/qa.md")]
+
+
+@pytest.mark.parametrize("where", ["inside", "beside"])
+def test_conventions_are_checked_in_a_worktree_too(tmp_path, where):
+    main, wt = worktree(tmp_path, where)
+    p = write(wt, "src/a.js", "// TODO: later\n")
+    r = run("check-conventions.sh", p, main, {"cwd": str(wt)})
+    assert r.returncode == 2
+    assert [(line["rule"], line["file"]) for line in log_lines(main)] == [
+        ("todo-without-item", "src/a.js")]
+
+
+def test_a_new_file_in_a_directory_not_created_yet_keeps_its_whole_path(tmp_path):
+    main, wt = worktree(tmp_path, "inside")
+    target = wt / ".claude/skills/harness-new/SKILL.md"
+    assert run("protect-compiled.sh", target, main, {"cwd": str(wt)}).returncode == 2
+    assert log_lines(main)[0]["file"] == ".claude/skills/harness-new/SKILL.md"
+
+
+def test_another_repository_is_not_ours_to_judge(tmp_path):
+    main, _ = worktree(tmp_path, "inside")
+    other = tmp_path / "other"
+    on_branch(other, "main")
+    p = write(other, "src/a.js", "// TODO: later\n")
+    assert run("check-conventions.sh", p, main).returncode == 0
+    assert run("protect-compiled.sh", other / ".claude/agents/qa.md", main).returncode == 0

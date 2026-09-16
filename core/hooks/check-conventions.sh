@@ -11,6 +11,10 @@
 input=$(cat)
 # shellcheck source=/dev/null
 . "$(dirname "$0")/sensor-log.sh"
+# The path inside the file's own working tree (main checkout or worktree); empty for a
+# file outside this project, which is not ours to judge.
+rel=$(harness_rel_path "$(hook_file "$input")")
+[ -z "$rel" ] && exit 0
 # shellcheck disable=SC2016  # the single quotes are the point: the python source
 # below must reach the interpreter verbatim, not through shell expansion.
 fired=$(printf '%s' "$input" | python3 -c '
@@ -24,12 +28,11 @@ fp = (d.get("tool_input") or {}).get("file_path") or ""
 if not fp or not os.path.isfile(fp):
     sys.exit(0)
 
-root = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-rel = os.path.relpath(fp, root)
+rel = sys.argv[1]                # relative to the working tree that holds the file
 # Prose, data and compiled artifacts are out of scope: a TODO in a doc is a doc.
 SKIP_SUFFIX = (".md", ".mdx", ".txt", ".rst", ".json", ".lock", ".snap", ".svg",
                ".csv", ".yaml", ".yml", ".toml", ".ini", ".cfg")
-if rel.startswith("..") or rel.startswith(".claude" + os.sep) or fp.endswith(SKIP_SUFFIX):
+if rel.startswith(".claude/") or fp.endswith(SKIP_SUFFIX):
     sys.exit(0)
 
 try:
@@ -79,7 +82,7 @@ if found:
         print(f"{rule}\t{rel}")     # stdout: what fired, for the sensor log
     sys.exit(2)
 sys.exit(0)
-')
+' "$rel")
 rc=$?
 if [ "$rc" -eq 2 ]; then
   dir=$(hook_cwd "$input")

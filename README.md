@@ -111,7 +111,7 @@ Tests for the CLI and the hook scripts live in `installer/tests/`:
 
 ```bash
 pip install -e './installer[dev]'
-pytest installer                    # 113 cases: the CLI, the hooks, the context budget
+pytest installer                    # 119 cases: the CLI, the hooks, the context budget
 ruff check installer core
 shellcheck core/hooks/*.sh
 ```
@@ -178,6 +178,11 @@ compiled into `.claude/settings.json`, toggled in `harness.yaml → hooks`):
   rule violations: a `TODO`/`FIXME` with no work item id (`rules/engineering.md`) and a
   skipped or `.only` test in a test file (`rules/qa.md`). Both are review blockers today;
   this catches them at the keystroke instead of at the PR. On by default.
+
+Both judge a file by its path inside the working tree that holds it, so a session
+editing a git worktree (Claude Code's `.claude/worktrees/<name>`, or any other) is
+guarded exactly like the main checkout — `CLAUDE_PROJECT_DIR` stays on the main
+checkout there. A file of another repository is left alone.
 - `session_context` (SessionStart) — injects the gate reminder and warns when compiled
   artifacts are behind the core checkout. On by default.
 - `stop_test_gate` (Stop) — refuses to let a session finish while `commands.test_fast`

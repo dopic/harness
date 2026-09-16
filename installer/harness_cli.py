@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-__version__ = "0.9.0"          # kept in lockstep with core/VERSION
+__version__ = "0.9.1"          # kept in lockstep with core/VERSION
 
 MANIFEST = ".harness/manifest.json"
 LOG_DIR = ".harness/log"          # hook firings + session tokens; local, disposable
