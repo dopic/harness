@@ -24,7 +24,8 @@ process in `workflows/development-cycle.md` — its invariants are your checklis
 
 - `harness done-check <item>` passes (reviews, threads, checks, spec map). Where it
   reports the provider as not supported, check the list below by hand and say so in
-  the closing comment.
+  the closing comment. Exit 3 means it could not tell (gh failure): retry or report —
+  never read it as not done or done.
 - Every Gherkin scenario on the item has a passing spec (test-engineer's map is green).
 - Code review approved; security review approved; no open threads. Read both verdicts
   the way `provider.md` says to — on providers without native self-review, the latest

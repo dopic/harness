@@ -1417,6 +1417,7 @@ def cmd_retro(args: argparse.Namespace) -> None:
 REVIEWERS = ("code-reviewer", "security-reviewer")
 SCENARIO = re.compile(r"^\s*Scenario(?: Outline)?:\s*(.+?)\s*$", re.M)
 SPEC_MAP = "[harness:spec-map]"
+MAP_LINE = re.compile(r"^-\s*(.+?)\s*→", re.M)     # title between "- " and the first " → "
 APPROVED_BY = re.compile(r"^\[harness:approved-by:([a-z-]+)\]")
 CHANGES_BY = re.compile(r"^\[harness:changes-requested\]\s*by\s+([a-z-]+)")
 CHECKS_OK = {"pass", "skipping"}
@@ -1435,6 +1436,13 @@ def pr_for_item(prs: list[dict], item: str, item_from_branch) -> dict | None:
     """The most recently updated PR whose head branch names the item."""
     mine = [p for p in prs if item_from_branch(p.get("headRefName")) == item]
     return max(mine, key=lambda p: p.get("updatedAt") or "", default=None)
+
+
+def thread_nodes(pages: list[dict]) -> list[dict]:
+    """Flatten the pages `gh api graphql --paginate --slurp` prints (one GraphQL response
+    per page of reviewThreads) into a single list of thread nodes."""
+    return [n for page in pages
+            for n in page["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]]
 
 
 def done_problems(item_body: str, item_comments: list[dict], pr: dict | None,
@@ -1470,7 +1478,8 @@ def done_problems(item_body: str, item_comments: list[dict], pr: dict | None,
         if not maps:
             problems.append(f"no {SPEC_MAP} comment on the item")
         else:
-            missing = [t for t in scenarios if t not in maps[-1]]
+            covered = set(MAP_LINE.findall(maps[-1]))     # exact titles, not substrings
+            missing = [t for t in scenarios if t not in covered]
             if missing:
                 problems.append("scenarios without a spec in the map: " + "; ".join(missing))
     return problems
@@ -1478,18 +1487,27 @@ def done_problems(item_body: str, item_comments: list[dict], pr: dict | None,
 
 def gh_json(*args: str) -> object:
     """`gh` output as JSON. `gh pr checks` exits non-zero while checks fail or are pending,
-    with the JSON still on stdout — so stdout decides, not the exit code."""
+    with the JSON still on stdout — so stdout decides there, not the exit code. Any other
+    non-zero exit, or a GraphQL response carrying an "errors" key, means gh could not
+    answer: that is not "not done", it's "could not tell" — exit 3, never read as a verdict."""
     r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    checks_cmd = tuple(args[:2]) == ("pr", "checks")
     try:
-        return json.loads(r.stdout)
+        data = json.loads(r.stdout)
     except ValueError:
         if "no checks reported" in r.stderr:
             return []
-        fail(f"gh {' '.join(args[:2])}: {last_line(r.stderr) or 'no JSON output'}")
-        return None
+        data = None
+    if data is None or (r.returncode != 0 and not checks_cmd) or (
+            isinstance(data, dict) and "errors" in data):
+        print(f"error: gh {' '.join(args[:2])}: {last_line(r.stderr) or 'no JSON output'}",
+              file=sys.stderr)
+        sys.exit(3)
+    return data
 
 
 def cmd_done_check(args: argparse.Namespace) -> None:
+    """Exit codes: 0 done, 1 not done, 2 provider not supported, 3 could not tell (gh failure)."""
     repo = Path(args.repo).resolve()
     cfg = load_config(repo)
     kind = cfg.get("provider", {}).get("kind")
@@ -1508,11 +1526,12 @@ def cmd_done_check(args: argparse.Namespace) -> None:
         pr = {**pr, **gh_json("pr", "view", str(pr["number"]), "-R", slug,
                               "--json", "number,reviewDecision,reviews")}
         owner, name = slug.split("/", 1)
-        q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){"
-             "pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved}}}}}")
-        threads = gh_json("api", "graphql", "-f", f"query={q}", "-f", f"o={owner}",
-                          "-f", f"r={name}", "-F", f"n={pr['number']}")[
-                              "data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+        q = ("query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){"
+             "pullRequest(number:$n){reviewThreads(first:100, after:$endCursor){nodes{isResolved} "
+             "pageInfo{hasNextPage endCursor}}}}}")
+        pages = gh_json("api", "graphql", "--paginate", "--slurp", "-f", f"query={q}",
+                        "-f", f"o={owner}", "-f", f"r={name}", "-F", f"n={pr['number']}")
+        threads = thread_nodes(pages)
         checks = gh_json("pr", "checks", str(pr["number"]), "-R", slug,
                          "--json", "name,bucket")
     problems = done_problems(issue.get("body", ""), issue.get("comments") or [], pr,

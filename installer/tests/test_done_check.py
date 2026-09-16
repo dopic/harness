@@ -1,11 +1,21 @@
 """`harness done-check` is the loop's exit condition: the agent that did the work does not
 get to decide it is done. Every check here must be able to say no."""
 import argparse
+import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from harness_cli import cmd_done_check, done_problems, load_hooklib, pr_for_item
+import harness_cli
+from harness_cli import (
+    cmd_done_check,
+    done_problems,
+    gh_json,
+    load_hooklib,
+    pr_for_item,
+    thread_nodes,
+)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 BODY = "Story\n\n```gherkin\nScenario: expired card is refused\nScenario Outline: retry <n> times\n```\n"
@@ -92,3 +102,39 @@ def test_other_providers_are_told_to_check_by_hand(tmp_path, capsys):
         cmd_done_check(argparse.Namespace(repo=str(tmp_path), core=None, item="7"))
     assert e.value.code == 2
     assert "not supported" in capsys.readouterr().err
+
+
+def test_a_scenario_title_inside_another_title_is_not_covered():
+    body = "Story\n\n```gherkin\nScenario: card is refused\nScenario: expired card is refused\n```\n"
+    overlap_map = {"body": "[harness:spec-map]\n"
+                           "- expired card is refused → specs/card.feature::refuse\n"}
+    assert done_problems(body, [overlap_map], pr(), [], GREEN) == [
+        "scenarios without a spec in the map: card is refused"]
+
+
+def test_thread_nodes_flattens_paginated_pages():
+    pages = [
+        {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+            {"isResolved": True}]}}}}},
+        {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+            {"isResolved": False}]}}}}},
+    ]
+    assert thread_nodes(pages) == [{"isResolved": True}, {"isResolved": False}]
+
+
+def test_gh_json_fails_closed_on_a_graphql_error(monkeypatch):
+    body = json.dumps({"data": {"repository": {"pullRequest": None}},
+                       "errors": [{"message": "boom"}]})
+    monkeypatch.setattr(harness_cli.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a[0], 1, stdout=body, stderr=""))
+    with pytest.raises(SystemExit) as e:
+        gh_json("api", "graphql", "-f", "query=...")
+    assert e.value.code == 3
+
+
+def test_gh_json_returns_the_list_when_pr_checks_exits_non_zero_but_prints_json(monkeypatch):
+    body = json.dumps([{"name": "ci", "bucket": "fail"}])
+    monkeypatch.setattr(harness_cli.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a[0], 8, stdout=body, stderr=""))
+    assert gh_json("pr", "checks", "7", "-R", "o/r", "--json", "name,bucket") == [
+        {"name": "ci", "bucket": "fail"}]
