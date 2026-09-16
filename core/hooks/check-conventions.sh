@@ -9,9 +9,11 @@
 #   2. rules/qa.md — "`skip` is not a state": a disabled or exclusive test keeps CI
 #      green while it proves nothing. Only applied to files that look like tests.
 input=$(cat)
+# shellcheck source=/dev/null
+. "$(dirname "$0")/sensor-log.sh"
 # shellcheck disable=SC2016  # the single quotes are the point: the python source
 # below must reach the interpreter verbatim, not through shell expansion.
-printf '%s' "$input" | python3 -c '
+fired=$(printf '%s' "$input" | python3 -c '
 import json, re, sys, os
 
 try:
@@ -56,22 +58,32 @@ is_test = bool(re.search(r"(^|[/._-])(tests?|specs?|__tests__)([/._-]|$)",
 found = []
 for n, line in enumerate(lines, 1):
     if TODO.search(line) and not ITEM.search(line):
-        found.append((n, "TODO without a work item id (rules/engineering.md): "
-                         + line.strip()[:100]))
+        found.append((n, "todo-without-item",
+                      "TODO without a work item id (rules/engineering.md): "
+                      + line.strip()[:100]))
     if is_test and DISABLED.search(line):
-        found.append((n, "disabled or exclusive test (rules/qa.md — fix it or delete "
-                         "it, `skip` is not a state): " + line.strip()[:100]))
+        found.append((n, "disabled-test",
+                      "disabled or exclusive test (rules/qa.md — fix it or delete "
+                      "it, `skip` is not a state): " + line.strip()[:100]))
 
 if found:
     print(f"harness: {rel} violates a rule the review would block on:", file=sys.stderr)
-    for n, msg in found[:10]:
+    for n, _rule, msg in found[:10]:
         print(f"  line {n}: {msg}", file=sys.stderr)
     if len(found) > 10:
         print(f"  … and {len(found) - 10} more", file=sys.stderr)
     print("Fix it now, or remove the line. A TODO carries the item id of the debt it "
           "represents (AB#123 / #123); a skipped test gets fixed or deleted inside the "
           "current item.", file=sys.stderr)
+    for rule in sorted({r for _n, r, _m in found}):
+        print(f"{rule}\t{rel}")     # stdout: what fired, for the sensor log
     sys.exit(2)
 sys.exit(0)
-'
-exit $?
+')
+rc=$?
+if [ "$rc" -eq 2 ]; then
+  while IFS=$'\t' read -r rule file; do
+    [ -n "$rule" ] && sensor_log check-conventions "$rule" "$file"
+  done <<< "$fired"
+fi
+exit "$rc"

@@ -3,6 +3,8 @@
 # finishing while fast tests fail on an uncommitted working tree. Trade-off: runs
 # commands.test_fast at the end of EVERY response when the tree is dirty.
 input=$(cat)
+# shellcheck source=/dev/null
+. "$(dirname "$0")/sensor-log.sh"
 # loop guard: if we already blocked once and Claude is continuing, let it stop.
 printf '%s' "$input" | grep -q '"stop_hook_active": *true' && exit 0
 
@@ -45,6 +47,7 @@ if ! ( eval "$cmd" ) >"$log" 2>&1; then
     echo "Fix the tests (or explicitly report the red state on the work item) before finishing. Last output:"
     tail -20 "$log"
   } >&2
+  sensor_log stop-test-gate test-fast-red
   exit 2
 fi
 exit 0

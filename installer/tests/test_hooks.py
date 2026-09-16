@@ -161,3 +161,63 @@ def test_the_gate_does_not_loop_on_itself(tmp_path):
                        env={"PATH": "/usr/bin:/bin:/usr/local/bin",
                             "CLAUDE_PROJECT_DIR": str(tmp_path)})
     assert r.returncode == 0
+
+
+# ---------------------------------------------------------------- sensor log
+
+def log_lines(project_dir, name="sensors.jsonl"):
+    p = project_dir / ".harness/log" / name
+    return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
+
+
+def on_branch(project_dir, branch):
+    subprocess.run(["git", "init", "-q", "-b", branch, str(project_dir)], check=True)
+
+
+def test_a_blocked_edit_is_logged_with_its_rule_and_file(tmp_path):
+    on_branch(tmp_path, "123-expired-card")
+    assert run("protect-compiled.sh", tmp_path / ".claude/agents/qa.md", tmp_path).returncode == 2
+    [line] = log_lines(tmp_path)
+    assert {k: line[k] for k in ("item", "hook", "rule", "file")} == {
+        "item": "123", "hook": "protect-compiled", "rule": "compiled-artifact",
+        "file": ".claude/agents/qa.md"}
+    assert line["ts"].startswith("20")
+
+
+def test_a_raw_drawio_block_is_logged_under_its_own_rule(tmp_path):
+    run("protect-compiled.sh", tmp_path / "docs/c4.drawio", tmp_path)
+    assert [line["rule"] for line in log_lines(tmp_path)] == ["raw-drawio"]
+
+
+@pytest.mark.parametrize("branch, item", [("AB45-login", "45"), ("main", None),
+                                          ("feature-123", None)])
+def test_the_item_comes_from_the_branch_name_or_is_left_empty(tmp_path, branch, item):
+    on_branch(tmp_path, branch)
+    run("protect-compiled.sh", tmp_path / "CLAUDE.md", tmp_path)
+    assert log_lines(tmp_path)[0]["item"] == item
+
+
+def test_an_allowed_edit_leaves_no_log_behind(tmp_path):
+    run("protect-compiled.sh", tmp_path / "src/app.py", tmp_path)
+    assert not (tmp_path / ".harness").exists()
+
+
+def test_each_convention_that_fired_is_logged_once(tmp_path):
+    f = tmp_path / "tests/test_a.py"
+    f.parent.mkdir()
+    f.write_text("x = 1  # TODO later\n# TODO again\n@pytest.mark.skip\ndef test_x(): pass\n")
+    assert run("check-conventions.sh", f, tmp_path).returncode == 2
+    assert sorted((line["rule"], line["file"]) for line in log_lines(tmp_path)) == [
+        ("disabled-test", "tests/test_a.py"), ("todo-without-item", "tests/test_a.py")]
+
+
+def test_a_red_stop_gate_is_logged(tmp_path):
+    assert stop_gate(tmp_path, '  test_fast: "exit 1"').returncode == 2
+    [line] = log_lines(tmp_path)
+    assert (line["hook"], line["rule"], line["file"]) == ("stop-test-gate", "test-fast-red", None)
+
+
+def test_a_log_that_cannot_be_written_does_not_change_the_verdict(tmp_path):
+    (tmp_path / ".harness").write_text("a file where the log directory should be")
+    r = run("protect-compiled.sh", tmp_path / "CLAUDE.md", tmp_path)
+    assert r.returncode == 2 and "compiled artifact" in r.stderr
