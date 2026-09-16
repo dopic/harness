@@ -25,7 +25,7 @@ Current compile target: **Claude Code**. Validated providers: **Azure DevOps**, 
 core/           agents, rules, hooks, templates, stacks, workflows  (single source of truth)
 providers/      neutral verb interface + adapters (azure-devops first; github/gitlab stubs)
 schema/         commented harness.yaml example (per-repo config)
-installer/      harness CLI: init · install · update · doctor — plus its tests
+installer/      harness CLI: init · install · update · doctor · retro — plus its tests
 docs/           project docs, including the original plan (pt-BR)
 ```
 
@@ -111,7 +111,7 @@ Tests for the CLI and the hook scripts live in `installer/tests/`:
 
 ```bash
 pip install -e './installer[dev]'
-pytest installer                    # 80 cases: the CLI, the hooks, the context budget
+pytest installer                    # 113 cases: the CLI, the hooks, the context budget
 ruff check installer core
 shellcheck core/hooks/*.sh
 ```

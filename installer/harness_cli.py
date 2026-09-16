@@ -1402,6 +1402,7 @@ def retro_summary(sensors: list[dict], sessions: list[dict], since: str) -> dict
 
 def cmd_retro(args: argparse.Namespace) -> None:
     repo = Path(args.repo).resolve()
+    load_config(repo)   # outside a harness repo, "no logs" would read as "nothing recurs"
     since = (date.today() - timedelta(days=args.days)).isoformat()
     log = repo / LOG_DIR
     print(json.dumps(retro_summary(read_jsonl(log / "sensors.jsonl"),

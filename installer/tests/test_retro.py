@@ -3,6 +3,8 @@ agent eyeballs is a number nobody can reproduce; these are the numbers it must u
 import argparse
 import json
 
+import pytest
+
 from harness_cli import cmd_retro, cost_units, read_jsonl, retro_summary
 
 
@@ -88,9 +90,18 @@ def test_a_torn_line_in_a_log_is_skipped(tmp_path):
 
 
 def test_the_command_prints_the_summary_of_the_repo_logs(tmp_path, capsys):
+    (tmp_path / "harness.yaml").write_text("provider:\n  kind: github\n")
     log = tmp_path / ".harness/log"
     log.mkdir(parents=True)
     (log / "sensors.jsonl").write_text(json.dumps(firing("h", "r", "5", ts="2999-01-01")) + "\n")
     cmd_retro(argparse.Namespace(repo=str(tmp_path), days=30))
     out = json.loads(capsys.readouterr().out)
     assert out["firings"][0]["count"] == 1 and out["items"] == []
+
+
+def test_the_command_fails_outside_a_harness_repo(tmp_path, capsys):
+    """Run from the wrong directory, an empty summary would read as "nothing recurs"."""
+    with pytest.raises(SystemExit) as exc:
+        cmd_retro(argparse.Namespace(repo=str(tmp_path), days=30))
+    assert exc.value.code != 0
+    assert "harness.yaml not found" in capsys.readouterr().err

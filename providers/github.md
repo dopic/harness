@@ -117,8 +117,9 @@ gh issue list -R "$REPO" --label "harness:approved" --state open --limit 200 \
 SINCE=<YYYY-MM-DD>
 gh issue list -R "$REPO" --state closed --search "closed:>=$SINCE" --limit 200 \
   --json number,title,url
+# headRefName (the <item-id>-<slug> branch) and closingIssuesReferences link a PR to its item
 gh pr list -R "$REPO" --state merged --search "merged:>=$SINCE" --limit 200 \
-  --json number,title,url
+  --json number,title,url,headRefName,closingIssuesReferences
 gh issue view <N> -R "$REPO" --json comments --jq '.comments[].body'
 gh pr view <PR> -R "$REPO" --json reviews,comments --jq '.reviews[].body, .comments[].body'
 gh api "repos/$REPO/pulls/<PR>/comments" --paginate --jq '.[].body'   # line comments
