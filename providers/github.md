@@ -178,6 +178,10 @@ gh pr view <PR> -R "$REPO" --json reviews \
 If the repo is configured with a separate reviewer identity (a machine account whose
 token is not the one that opened the PR), `gh pr review --approve` / `--request-changes`
 work natively and should be used instead — say in the PR comment which mode was used.
+Either way the review body must still start with the same marker
+(`[harness:approved-by:<agent>]` / `[harness:changes-requested] by <agent>`), because
+`harness done-check` reads each reviewer's verdict from the marker, not from the native
+review state.
 
 ## Traps
 

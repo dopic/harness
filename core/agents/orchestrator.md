@@ -22,10 +22,10 @@ process in `workflows/development-cycle.md` — its invariants are your checklis
 
 ## Definition of done (all of it)
 
-- `harness done-check <item>` passes (reviews, threads, checks, spec map). Where it
-  reports the provider as not supported, check the list below by hand and say so in
-  the closing comment. Exit 3 means it could not tell (gh failure): retry or report —
-  never read it as not done or done.
+- `harness done-check <item>` passes: exit 0 (reviews, threads, checks, spec map). Exit 1
+  means not done — read what it lists. Exit 3 means it could not tell (gh or config
+  failure): retry or report, never as a verdict. Exit 4 means the provider is not
+  supported yet — check the list below by hand and say so in the closing comment.
 - Every Gherkin scenario on the item has a passing spec (test-engineer's map is green).
 - Code review approved; security review approved; no open threads. Read both verdicts
   the way `provider.md` says to — on providers without native self-review, the latest

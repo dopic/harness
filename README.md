@@ -197,8 +197,9 @@ checkout there. A file of another repository is left alone.
   included, to `.harness/log/sessions.jsonl`. On by default; never blocks.
 - `budget_guard` (PreToolUse) — for loops that run unattended: once the current item has
   cost more than 3× the median item of the latest `harness retro`, every tool call is
-  denied except commenting on the item, so the agent reports and stops. **Opt-in**, and
-  without recent history (14 days, 5 items) there is no ceiling at all.
+  denied except a one-line comment on the item (no shell operators), so the agent
+  reports and stops. **Opt-in**, and without recent history (14 days, 5 items) there is
+  no ceiling at all.
 
 Every guard above that blocks also appends one line to `.harness/log/sensors.jsonl`
 (hook, rule, file, session, and the item read from a `<item-id>-<slug>` branch). When the

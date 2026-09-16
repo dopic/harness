@@ -292,22 +292,35 @@ No new code and no new command:
 
 The human gate is the throttle: the loop only ever works on what Douglas approved.
 
+**Open question for the heartbeat plan:** an item over its budget ceiling (§3) denies
+every later session on its branch except a one-line comment, so an unattended loop can
+wedge on it — nothing moves it off `harness:in-dev`. The heartbeat plan must decide how
+such an item leaves the queue (e.g. allowing the gate-label change to
+`harness:needs-revision` even while denied, or enforcing the ceiling only while the item
+is `in-dev`). It must also account for the ceiling's own brake going stale: a `retro.json`
+older than 14 days means no ceiling at all, so the guard is only as fresh as the weekly
+`/retro` that regenerates it — pair the two.
+
 ### 3 · Verification — an exit the maker does not grade, and brakes
 
 **`harness done-check <item>`** — a CLI subcommand the orchestrator must pass before it
 sets `harness:done`. It checks deterministically what can be checked, and says so for the
 rest:
 
-- the latest verdict marker per reviewer is `approved-by` for both reviewers;
+- the latest verdict marker per reviewer is `approved-by` for both reviewers — a native
+  review (`reviewDecision`) counts only through that marker, never on its own, and a
+  native `CHANGES_REQUESTED` is itself a problem even when both markers approve;
 - no unresolved review thread on the item's PR;
 - every check on the PR's head commit succeeded;
 - the scenario→spec map covers every `Scenario:` in the item body (the test-engineer's
   map comment gains a `[harness:spec-map]` marker so it can be found and parsed).
 
-Exit 0 = done; non-zero lists what is missing. Implemented for GitHub first (the validated
-adapter); on other providers it exits with "not supported" and the orchestrator falls back
-to the prose definition of done — explicitly, in its closing comment. Toggles and ADR
-updates stay prose.
+Exit 0 done; 1 not done (the problems above, listed; logged as `done-check-failed`); 3
+could not tell (gh or config failure — retry or report, never read as a verdict); 4
+provider not supported. Implemented for GitHub first (the validated adapter); on other
+providers it exits 4 with "not supported" and the orchestrator falls back to the prose
+definition of done — explicitly, in its closing comment. Toggles and ADR updates stay
+prose.
 
 **No-progress guard** — `sensor_log` learns the `session_id` (it is in every hook
 payload). When the same hook, rule and file fire for the third time in one session, the
