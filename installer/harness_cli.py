@@ -24,6 +24,7 @@ import yaml
 __version__ = "0.8.0"          # kept in lockstep with core/VERSION
 
 MANIFEST = ".harness/manifest.json"
+LOG_DIR = ".harness/log"          # hook firings + session tokens; local, disposable
 CONFIG = "harness.yaml"
 GATE_TAGS = [
     "harness:proposed", "harness:approved", "harness:in-dev",
@@ -341,6 +342,7 @@ hooks:                       # Claude Code hooks (deterministic enforcement)
   check_conventions: true    # after a write: TODO without an item id, disabled test
   session_context: true      # inject gate reminder + core-drift warning at session start
   stop_test_gate: false      # OPT-IN: block finishing while fast tests fail on a dirty tree
+  session_log: true          # at session end: log the tokens spent (read by `harness retro`)
 
 test-suites: []              # QA adds entries: name / path / command / stage
 """
@@ -403,7 +405,11 @@ HOOK_SPECS = [
     ("check_conventions", True,  "PostToolUse",  "check-conventions.sh", "Edit|Write|MultiEdit"),
     ("session_context",   True,  "SessionStart", "session-context.sh",  None),
     ("stop_test_gate",    False, "Stop",         "stop-test-gate.sh",   None),
+    ("session_log",       True,  "SessionEnd",   "session-log.sh",      None),
 ]
+# SessionEnd hooks share a 1.5 s budget unless an entry asks for more; reading a long
+# session's transcripts (subagents included) should never be cut off halfway.
+HOOK_TIMEOUTS = {"session-log.sh": 10}
 HOOK_DIR = ".claude/harness/hooks/"
 
 
@@ -475,6 +481,17 @@ def sync_settings(repo: Path, settings_hooks: dict) -> list[str]:
     names = sorted({e["hooks"][0]["command"].rsplit("/", 1)[-1]
                     for entries in settings_hooks.values() for e in entries})
     return [f"  hooks: {', '.join(names) if names else 'none (all disabled)'}"]
+
+
+def ensure_gitignored(repo: Path, entry: str) -> bool:
+    """Add one line to the repo's .gitignore unless it is already there. The repo owns
+    the file; harness only makes sure its disposable local log never lands in a commit."""
+    p = repo / ".gitignore"
+    text = p.read_text() if p.exists() else ""
+    if entry in text.splitlines():
+        return False
+    p.write_text(text + ("" if not text or text.endswith("\n") else "\n") + entry + "\n")
+    return True
 
 
 def compile_claude_code(harness_root: Path, repo: Path,
@@ -610,11 +627,14 @@ def compile_claude_code(harness_root: Path, repo: Path,
     settings_hooks: dict = {}
     for event, script, matcher in wanted_hooks(hooks_cfg):
         e: dict = {"hooks": [{"type": "command", "command": hook_command(script)}]}
+        if script in HOOK_TIMEOUTS:
+            e["hooks"][0]["timeout"] = HOOK_TIMEOUTS[script]
         if matcher:
             e["matcher"] = matcher
         settings_hooks.setdefault(event, []).append(e)
 
     settings_report = sync_settings(repo, settings_hooks)
+    ensure_gitignored(repo, LOG_DIR + "/")
 
     # -- CLAUDE.md
     write("CLAUDE.md", render_claude_md(harness_root, cfg, kind, stacks_cfg))

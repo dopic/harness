@@ -75,6 +75,10 @@ hooks:
   stop_test_gate: false        # Stop: blocks finishing while commands.test_fast fails on a
                                # dirty tree. OPT-IN — runs tests at the end of every response;
                                # enable on repos where test_fast is genuinely fast (<30s)
+  session_log: true            # SessionEnd: appends the session's tokens (subagents included)
+                               # to .harness/log/sessions.jsonl — local, git-ignored, read by
+                               # `harness retro`. Hooks that block also log there
+                               # (sensors.jsonl), whatever this key says.
 
 # QA ↔ SecDevOps contract. A suite present in the repo but absent here — or listed
 # without a real pipeline stage — fails `harness doctor` and blocks item closure.

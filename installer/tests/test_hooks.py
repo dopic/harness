@@ -221,3 +221,50 @@ def test_a_log_that_cannot_be_written_does_not_change_the_verdict(tmp_path):
     (tmp_path / ".harness").write_text("a file where the log directory should be")
     r = run("protect-compiled.sh", tmp_path / "CLAUDE.md", tmp_path)
     assert r.returncode == 2 and "compiled artifact" in r.stderr
+
+
+# ---------------------------------------------------------------- session log
+
+def assistant(msg_id, **usage):
+    return json.dumps({"type": "assistant", "message": {"id": msg_id, "usage": usage}})
+
+
+def end_session(project_dir, transcript, session_id="s1"):
+    return subprocess.run(["bash", str(HOOKS / "session-log.sh")],
+                          input=json.dumps({"session_id": session_id,
+                                            "transcript_path": str(transcript),
+                                            "reason": "other"}),
+                          capture_output=True, text=True,
+                          env={"PATH": "/usr/bin:/bin:/usr/local/bin",
+                               "CLAUDE_PROJECT_DIR": str(project_dir)})
+
+
+def test_a_session_logs_its_tokens_once_per_response_subagents_included(tmp_path):
+    on_branch(tmp_path, "9-retro")
+    transcript = tmp_path / "t/s1.jsonl"
+    (transcript.parent / "s1/subagents").mkdir(parents=True)
+    # one response is written as several entries repeating the same usage block
+    transcript.write_text("\n".join([
+        assistant("m1", input_tokens=10, output_tokens=5, cache_read_input_tokens=100),
+        assistant("m1", input_tokens=10, output_tokens=5, cache_read_input_tokens=100),
+        json.dumps({"type": "user", "message": {"content": "hi"}}),
+        "not json",
+    ]) + "\n")
+    (transcript.parent / "s1/subagents/agent-x.jsonl").write_text(
+        assistant("m2", input_tokens=1, output_tokens=2, cache_creation_input_tokens=30) + "\n")
+    assert end_session(tmp_path, transcript).returncode == 0
+    [line] = log_lines(tmp_path, "sessions.jsonl")
+    assert (line["item"], line["session"]) == ("9", "s1")
+    assert line["tokens"] == {"input": 11, "cache_write": 30, "cache_read": 100, "output": 7}
+
+
+def test_a_missing_transcript_logs_nothing_and_never_fails(tmp_path):
+    assert end_session(tmp_path, tmp_path / "nowhere.jsonl").returncode == 0
+    assert log_lines(tmp_path, "sessions.jsonl") == []
+
+
+def test_malformed_session_end_input_is_survivable(tmp_path):
+    r = subprocess.run(["bash", str(HOOKS / "session-log.sh")], input="garbage",
+                       capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(tmp_path)})
+    assert r.returncode == 0

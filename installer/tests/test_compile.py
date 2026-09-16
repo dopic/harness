@@ -10,6 +10,7 @@ import harness_cli
 from harness_cli import (
     HOOK_DIR,
     compile_claude_code,
+    ensure_gitignored,
     hook_command,
     merge_settings,
     prune_orphans,
@@ -180,3 +181,29 @@ def test_every_compiled_agent_and_command_has_parseable_frontmatter(compiled):
              list((repo / ".claude/commands").glob("*.md")):
         head = p.read_text().split("---")[1]
         assert yaml.safe_load(head)["description"]
+
+
+def test_the_session_log_hook_gets_room_to_read_long_transcripts(compiled):
+    repo, _ = compiled
+    settings = json.loads((repo / ".claude/settings.json").read_text())
+    [entry] = settings["hooks"]["SessionEnd"]
+    assert entry["hooks"][0]["command"].endswith("session-log.sh")
+    assert entry["hooks"][0]["timeout"] == 10
+
+
+def test_install_keeps_the_local_log_out_of_git(compiled):
+    repo, _ = compiled
+    assert ".harness/log/" in (repo / ".gitignore").read_text().splitlines()
+
+
+@pytest.mark.parametrize("before, after", [
+    ("", ".harness/log/\n"),
+    ("node_modules/", "node_modules/\n.harness/log/\n"),
+    ("dist/\n", "dist/\n.harness/log/\n"),
+    ("dist/\n.harness/log/\n", "dist/\n.harness/log/\n"),
+])
+def test_the_gitignore_line_is_added_once_and_the_rest_is_left_alone(tmp_path, before, after):
+    if before:
+        (tmp_path / ".gitignore").write_text(before)
+    ensure_gitignored(tmp_path, ".harness/log/")
+    assert (tmp_path / ".gitignore").read_text() == after

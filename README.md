@@ -182,6 +182,13 @@ compiled into `.claude/settings.json`, toggled in `harness.yaml → hooks`):
 - `stop_test_gate` (Stop) — refuses to let a session finish while `commands.test_fast`
   fails on a dirty working tree. **Opt-in**: it runs the tests at the end of every
   response, so enable it only where `test_fast` is genuinely fast.
+- `session_log` (SessionEnd) — appends what the session spent in tokens, subagents
+  included, to `.harness/log/sessions.jsonl`. On by default; never blocks.
+
+Every guard above that blocks also appends one line to `.harness/log/sensors.jsonl`
+(hook, rule, file, and the item read from a `<item-id>-<slug>` branch). The log is
+local and git-ignored (`harness install` adds it to `.gitignore`); `harness retro`
+turns it into the numbers `/retro` works from.
 
 `.claude/settings.json` is **co-owned**: `harness update` replaces only the entries
 pointing at `.claude/harness/hooks/`, and leaves the repo's `permissions`, `env` and its
