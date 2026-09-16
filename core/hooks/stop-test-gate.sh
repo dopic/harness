@@ -47,7 +47,7 @@ if ! ( eval "$cmd" ) >"$log" 2>&1; then
     echo "Fix the tests (or explicitly report the red state on the work item) before finishing. Last output:"
     tail -20 "$log"
   } >&2
-  sensor_log stop-test-gate test-fast-red "" "$(hook_cwd "$input")"
+  sensor_fire stop-test-gate test-fast-red "" "$input"
   exit 2
 fi
 exit 0

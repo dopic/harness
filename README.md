@@ -196,7 +196,10 @@ checkout there. A file of another repository is left alone.
   included, to `.harness/log/sessions.jsonl`. On by default; never blocks.
 
 Every guard above that blocks also appends one line to `.harness/log/sensors.jsonl`
-(hook, rule, file, and the item read from a `<item-id>-<slug>` branch). The log is
+(hook, rule, file, session, and the item read from a `<item-id>-<slug>` branch). When the
+same finding comes back a third time in one session, the guard stops asking for a fix and
+tells the agent to stop and comment on the item (`no-progress`): a loop hitting the same
+wall is spending tokens, not making progress. The log is
 local and git-ignored (`harness install` adds it to `.gitignore`); `harness retro`
 turns it into the numbers `/retro` works from.
 

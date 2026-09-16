@@ -85,9 +85,8 @@ sys.exit(0)
 ' "$rel")
 rc=$?
 if [ "$rc" -eq 2 ]; then
-  dir=$(hook_cwd "$input")
   while IFS=$'\t' read -r rule file; do
-    [ -n "$rule" ] && sensor_log check-conventions "$rule" "$file" "$dir"
+    [ -n "$rule" ] && sensor_fire check-conventions "$rule" "$file" "$input"
   done <<< "$fired"
 fi
 exit "$rc"

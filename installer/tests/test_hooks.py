@@ -366,3 +366,41 @@ def test_another_repository_is_not_ours_to_judge(tmp_path):
     p = write(other, "src/a.js", "// TODO: later\n")
     assert run("check-conventions.sh", p, main).returncode == 0
     assert run("protect-compiled.sh", other / ".claude/agents/qa.md", main).returncode == 0
+
+
+# ---------------------------------------------------------------- no progress
+
+def fire_protect(tmp_path, session="s1"):
+    return run("protect-compiled.sh", tmp_path / "CLAUDE.md", tmp_path, {"session_id": session})
+
+
+def test_the_third_identical_finding_in_a_session_asks_the_agent_to_stop(tmp_path):
+    first, second, third = (fire_protect(tmp_path) for _ in range(3))
+    assert all(r.returncode == 2 for r in (first, second, third))
+    assert "Stop retrying" not in first.stderr + second.stderr
+    assert "attempt 3" in third.stderr and "Stop retrying" in third.stderr
+    rules = [line["rule"] for line in log_lines(tmp_path)]
+    assert rules == ["compiled-artifact"] * 3 + ["no-progress"]
+    assert {line["session"] for line in log_lines(tmp_path)} == {"s1"}
+
+
+def test_findings_from_another_session_or_file_do_not_add_up(tmp_path):
+    fire_protect(tmp_path, "s1")
+    fire_protect(tmp_path, "s1")
+    assert "Stop retrying" not in fire_protect(tmp_path, "s2").stderr
+    other = run("protect-compiled.sh", tmp_path / ".claude/agents/qa.md", tmp_path,
+                {"session_id": "s1"})
+    assert "Stop retrying" not in other.stderr
+
+
+def test_without_a_session_id_nothing_is_counted(tmp_path):
+    for _ in range(3):
+        r = run("protect-compiled.sh", tmp_path / "CLAUDE.md", tmp_path)
+    assert "Stop retrying" not in r.stderr
+    assert "no-progress" not in [line["rule"] for line in log_lines(tmp_path)]
+
+
+def test_a_convention_that_keeps_coming_back_asks_the_agent_to_stop(tmp_path):
+    p = write(tmp_path, "src/a.js", "// TODO: later\n")
+    runs = [run("check-conventions.sh", p, tmp_path, {"session_id": "s1"}) for _ in range(3)]
+    assert "Stop retrying" in runs[2].stderr and "Stop retrying" not in runs[1].stderr

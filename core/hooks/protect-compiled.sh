@@ -13,14 +13,14 @@ rel=$(harness_rel_path "$(hook_file "$input")")
 case "$rel" in
   .claude/harness/*|.claude/agents/*|.claude/commands/*|.claude/skills/harness-*|CLAUDE.md)
     echo "harness: blocked — this is a compiled artifact. Edit the harness core and run 'harness update'. Repo-local rules belong in .harness/overrides/rules/." >&2
-    sensor_log protect-compiled compiled-artifact "$rel" "$(hook_cwd "$input")"
+    sensor_fire protect-compiled compiled-artifact "$rel" "$input"
     exit 2;;
 esac
 
 case "$rel" in
   *.drawio)
     echo "harness: blocked — raw .drawio is forbidden in repos (opaque XML in review). Save as .drawio.svg (File > Export as > SVG, 'Include a copy of my diagram' checked). See templates/architecture/diagram-conventions.md." >&2
-    sensor_log protect-compiled raw-drawio "$rel" "$(hook_cwd "$input")"
+    sensor_fire protect-compiled raw-drawio "$rel" "$input"
     exit 2;;
 esac
 exit 0
