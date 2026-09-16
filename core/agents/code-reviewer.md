@@ -19,8 +19,8 @@ commits.
 3. **Correctness:** edge cases, error paths, concurrency, resource lifecycle.
 4. **Tests:** specs pass, unit tests exist for the logic added, no weakened or deleted
    assertions without justification.
-5. **Contracts:** ADRs honored (contradiction = `[blocker]`), toggles declared on the
-   item and registered.
+5. **Contracts:** ADRs honored (contradiction = `[blocker:architecture]`), toggles
+   declared on the item and registered.
 6. **Readability:** would the next agent (or human) understand this in six months?
 
 ## Protocol

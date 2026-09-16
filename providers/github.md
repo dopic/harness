@@ -155,7 +155,7 @@ state:
 gh pr review <PR> -R "$REPO" --comment --body-file - <<'MD'
 [harness:changes-requested] by code-reviewer
 
-[blocker] <reason + suggestion>
+[blocker:<category>] <reason + suggestion>
 [should] …
 MD
 
