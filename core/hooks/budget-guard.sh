@@ -10,7 +10,7 @@ root="${CLAUDE_PROJECT_DIR:-.}"
 . "$(dirname "$0")/sensor-log.sh"
 # One python run per tool call decides; everything slow happens only when it denies.
 # shellcheck disable=SC2016  # the python source must reach the interpreter verbatim
-verdict=$(printf '%s' "$input" | python3 -c '
+verdict=$(printf '%s' "$input" | python3 -B -c '
 import fcntl, json, os, subprocess, sys, tempfile
 from datetime import datetime, timezone
 from pathlib import Path

@@ -56,9 +56,23 @@ def test_a_missing_reviewer_is_not_an_approval():
     assert done_problems(BODY, [MAP], p, [], GREEN) == ["security-reviewer: no verdict"]
 
 
-def test_a_native_approval_counts_when_a_machine_account_reviews():
-    assert done_problems(BODY, [MAP], {"number": 7, "reviewDecision": "APPROVED", "reviews": []},
-                         [], GREEN) == []
+def test_a_native_approval_with_no_markers_still_needs_both_verdicts():
+    """A native review state is not a substitute for the per-reviewer marker: `harness
+    done-check` reads verdicts from review bodies, which native reviews also carry."""
+    p = {"number": 7, "reviewDecision": "APPROVED", "reviews": []}
+    assert done_problems(BODY, [MAP], p, [{"isResolved": True}], GREEN) == [
+        "code-reviewer: no verdict", "security-reviewer: no verdict"]
+
+
+def test_a_native_approval_with_both_markers_is_done():
+    p = pr(reviewDecision="APPROVED")
+    assert done_problems(BODY, [MAP], p, [{"isResolved": True}], GREEN) == []
+
+
+def test_native_changes_requested_is_a_problem_even_with_both_markers_approved():
+    p = pr(reviewDecision="CHANGES_REQUESTED")
+    assert done_problems(BODY, [MAP], p, [{"isResolved": True}], GREEN) == [
+        "native review: changes requested"]
 
 
 def test_an_open_thread_is_not_done():
@@ -82,8 +96,25 @@ def test_every_scenario_needs_a_spec_in_the_latest_map():
     assert done_problems(BODY, [], pr(), [], GREEN) == ["no [harness:spec-map] comment on the item"]
 
 
+def test_example_is_a_scenario_synonym():
+    body = "Story\n\n```gherkin\nExample: guest checkout works\n```\n"
+    assert done_problems(body, [], pr(), [], GREEN) == ["no [harness:spec-map] comment on the item"]
+
+
+def test_scenario_template_is_a_scenario_outline_synonym():
+    body = "Story\n\n```gherkin\nScenario Template: retry <n> times\n```\n"
+    assert done_problems(body, [], pr(), [], GREEN) == ["no [harness:spec-map] comment on the item"]
+
+
 def test_an_item_without_scenarios_needs_no_map():
     assert done_problems("Tech debt: bump the driver.", [], pr(), [], GREEN) == []
+
+
+def test_a_comment_quoting_the_marker_mid_text_does_not_replace_the_map():
+    """The test-engineer's map comment starts with the marker; a later comment that just
+    mentions it in prose is not a map and must not shadow the real one."""
+    quote = {"body": "please remember the [harness:spec-map] convention next time"}
+    assert done_problems(BODY, [MAP, quote], pr(), [{"isResolved": True}], GREEN) == []
 
 
 def test_the_pr_is_found_by_the_item_in_its_branch():
@@ -100,8 +131,26 @@ def test_other_providers_are_told_to_check_by_hand(tmp_path, capsys):
     (tmp_path / "harness.yaml").write_text("provider:\n  kind: azure-devops\n")
     with pytest.raises(SystemExit) as e:
         cmd_done_check(argparse.Namespace(repo=str(tmp_path), core=None, item="7"))
-    assert e.value.code == 2
+    assert e.value.code == 4
     assert "not supported" in capsys.readouterr().err
+
+
+def test_a_missing_harness_yaml_cannot_be_told_apart_from_not_done(tmp_path, capsys):
+    """No config means done-check cannot even decide which provider to ask — that is
+    'could not tell', never a silent 'not done'."""
+    with pytest.raises(SystemExit) as e:
+        cmd_done_check(argparse.Namespace(repo=str(tmp_path), core=None, item="7"))
+    assert e.value.code == 3
+    assert "harness.yaml" in capsys.readouterr().err
+
+
+def test_gh_json_fails_closed_when_gh_is_not_installed(monkeypatch):
+    def boom(*a, **k):
+        raise FileNotFoundError("gh")
+    monkeypatch.setattr(harness_cli.subprocess, "run", boom)
+    with pytest.raises(SystemExit) as e:
+        gh_json("issue", "view", "7", "-R", "o/r", "--json", "body,comments")
+    assert e.value.code == 3
 
 
 def test_a_scenario_title_inside_another_title_is_not_covered():

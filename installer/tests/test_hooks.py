@@ -2,7 +2,9 @@
 layer where a silent no-op costs the most: a guard that exits 0 on everything looks
 exactly like a guard that works."""
 import json
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -326,6 +328,39 @@ def test_malformed_session_end_input_is_survivable(tmp_path):
                        capture_output=True, text=True,
                        env={"PATH": "/usr/bin:/bin", "CLAUDE_PROJECT_DIR": str(tmp_path)})
     assert r.returncode == 0
+
+
+def test_importing_hooklib_leaves_no_pycache_in_the_hooks_dir(tmp_path):
+    """Every installed repo ships its own copy of core/hooks/. If importing hooklib wrote
+    __pycache__ there, every session-log.sh or budget-guard.sh run would dirty that tree —
+    defeating stop-test-gate's clean-tree shortcut."""
+    hooks_dir = tmp_path / "hooks"
+    hooks_dir.mkdir()
+    for name in ("session-log.sh", "budget-guard.sh", "hooklib.py", "sensor-log.sh"):
+        shutil.copy(HOOKS / name, hooks_dir / name)
+    # A plain CPython writes __pycache__ next to an imported module by default (some
+    # macOS installs of /usr/bin/python3 redirect it elsewhere, which would hide the bug
+    # this test guards against): put the interpreter running this test suite on PATH
+    # ahead of the system one, so the hook actually exercises that default behavior.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3").symlink_to(sys.executable)
+    project_dir = tmp_path / "repo"
+    on_branch(project_dir, "7-card")
+    transcript = project_dir / "t/s1.jsonl"
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text(assistant("m1", input_tokens=1) + "\n")
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin:/usr/local/bin",
+           "CLAUDE_PROJECT_DIR": str(project_dir)}
+    subprocess.run(["bash", str(hooks_dir / "session-log.sh")],
+                   input=json.dumps({"session_id": "s1", "transcript_path": str(transcript)}),
+                   capture_output=True, text=True, env=env)
+    subprocess.run(["bash", str(hooks_dir / "budget-guard.sh")],
+                   input=json.dumps({"session_id": "now", "cwd": str(project_dir),
+                                     "transcript_path": str(transcript), "tool_name": "Bash",
+                                     "tool_input": {"command": "ls"}}),
+                   capture_output=True, text=True, env=env)
+    assert not (hooks_dir / "__pycache__").exists()
 
 
 # ---------------------------------------------------------------- worktrees

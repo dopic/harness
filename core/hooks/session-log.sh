@@ -10,7 +10,7 @@ root="${CLAUDE_PROJECT_DIR:-.}"
 . "$(dirname "$0")/sensor-log.sh"
 mkdir -p "$root/.harness/log" 2>/dev/null || exit 0
 # shellcheck disable=SC2016  # the python source must reach the interpreter verbatim
-printf '%s' "$input" | python3 -c '
+printf '%s' "$input" | python3 -B -c '
 import json, sys
 from datetime import datetime, timezone
 from pathlib import Path

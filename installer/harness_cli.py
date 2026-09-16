@@ -1427,7 +1427,7 @@ def cmd_retro(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------- done-check
 
 REVIEWERS = ("code-reviewer", "security-reviewer")
-SCENARIO = re.compile(r"^\s*Scenario(?: Outline)?:\s*(.+?)\s*$", re.M)
+SCENARIO = re.compile(r"^\s*(?:Scenario(?: Outline| Template)?|Example):\s*(.+?)\s*$", re.M)
 SPEC_MAP = "[harness:spec-map]"
 MAP_LINE = re.compile(r"^-\s*(.+?)\s*→", re.M)     # title between "- " and the first " → "
 APPROVED_BY = re.compile(r"^\[harness:approved-by:([a-z-]+)\]")
@@ -1464,17 +1464,18 @@ def done_problems(item_body: str, item_comments: list[dict], pr: dict | None,
     problems = []
     if pr is None:
         return ["no PR found whose branch names this item ([type/]<item-id>-<slug>)"]
-    if pr.get("reviewDecision") != "APPROVED":       # native reviews, when a machine account reviews
-        verdict: dict[str, str] = {}
-        for r in pr.get("reviews") or []:           # chronological: the latest marker wins
-            body = (r.get("body") or "").strip()
-            if m := APPROVED_BY.match(body):
-                verdict[m.group(1)] = "approved"
-            elif m := CHANGES_BY.match(body):
-                verdict[m.group(1)] = "changes requested"
-        for who in REVIEWERS:
-            if verdict.get(who) != "approved":
-                problems.append(f"{who}: {verdict.get(who, 'no verdict')}")
+    verdict: dict[str, str] = {}
+    for r in pr.get("reviews") or []:               # chronological: the latest marker wins
+        body = (r.get("body") or "").strip()
+        if m := APPROVED_BY.match(body):
+            verdict[m.group(1)] = "approved"
+        elif m := CHANGES_BY.match(body):
+            verdict[m.group(1)] = "changes requested"
+    for who in REVIEWERS:
+        if verdict.get(who) != "approved":
+            problems.append(f"{who}: {verdict.get(who, 'no verdict')}")
+    if pr.get("reviewDecision") == "CHANGES_REQUESTED":  # a machine account reviewed natively
+        problems.append("native review: changes requested")
     open_threads = sum(1 for t in threads if not t.get("isResolved"))
     if open_threads:
         problems.append(f"{open_threads} unresolved review thread(s) on PR #{pr.get('number')}")
@@ -1486,7 +1487,8 @@ def done_problems(item_body: str, item_comments: list[dict], pr: dict | None,
         problems.append("checks not green: " + ", ".join(bad))
     scenarios = SCENARIO.findall(item_body or "")
     if scenarios:
-        maps = [c.get("body") or "" for c in item_comments if SPEC_MAP in (c.get("body") or "")]
+        maps = [c.get("body") or "" for c in item_comments
+                if (c.get("body") or "").lstrip().startswith(SPEC_MAP)]
         if not maps:
             problems.append(f"no {SPEC_MAP} comment on the item")
         else:
@@ -1500,9 +1502,15 @@ def done_problems(item_body: str, item_comments: list[dict], pr: dict | None,
 def gh_json(*args: str) -> object:
     """`gh` output as JSON. `gh pr checks` exits non-zero while checks fail or are pending,
     with the JSON still on stdout — so stdout decides there, not the exit code. Any other
-    non-zero exit, or a GraphQL response carrying an "errors" key, means gh could not
-    answer: that is not "not done", it's "could not tell" — exit 3, never read as a verdict."""
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    non-zero exit, gh missing from PATH entirely, or a GraphQL response carrying an
+    "errors" key, means gh could not answer: that is not "not done", it's "could not
+    tell" — exit 3, never read as a verdict."""
+    try:
+        r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    except FileNotFoundError:
+        print("error: gh: command not found — install the GitHub CLI to use done-check.",
+              file=sys.stderr)
+        sys.exit(3)
     checks_cmd = tuple(args[:2]) == ("pr", "checks")
     try:
         data = json.loads(r.stdout)
@@ -1519,16 +1527,30 @@ def gh_json(*args: str) -> object:
 
 
 def cmd_done_check(args: argparse.Namespace) -> None:
-    """Exit codes: 0 done, 1 not done, 2 provider not supported, 3 could not tell (gh failure)."""
+    """Exit codes: 0 done, 1 not done, 3 could not tell (gh missing/failing, harness.yaml
+    or core not found), 4 provider not supported yet."""
     repo = Path(args.repo).resolve()
-    cfg = load_config(repo)
+    cfg_path = repo / CONFIG
+    if not cfg_path.exists():
+        print(f"error: {CONFIG} not found in {repo}. Run `harness init` first.", file=sys.stderr)
+        sys.exit(3)
+    try:
+        cfg = yaml.safe_load(cfg_path.read_text()) or {}
+    except yaml.YAMLError as e:
+        print(f"error: {CONFIG} is not valid YAML: {e}", file=sys.stderr)
+        sys.exit(3)
     kind = cfg.get("provider", {}).get("kind")
     if kind != "github":
         print(f"done-check: not supported for provider '{kind}' yet — apply the definition of "
               "done by hand and say so in the closing comment.", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(4)
+    core_root = locate_core(args.core, cfg)
+    if core_root is None:
+        print("error: cannot locate the harness repo (core/). Use --core or set HARNESS_HOME.",
+              file=sys.stderr)
+        sys.exit(3)
     slug, item = repo_slug(cfg), str(args.item).lstrip("#")
-    hooklib = load_hooklib(find_core(args.core, cfg))
+    hooklib = load_hooklib(core_root)
     issue = gh_json("issue", "view", item, "-R", slug, "--json", "body,comments")
     prs = gh_json("pr", "list", "-R", slug, "--state", "all", "--limit", "200",
                   "--json", "number,headRefName,updatedAt")

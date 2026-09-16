@@ -6,7 +6,7 @@
 # harness_item [dir] — the work item the branch checked out in `dir` (default: the
 # project root) stands for, named `[<type>/]<item-id>-<slug>` (rules/engineering.md):
 # `123-expired-card` → 123, `AB123-expired-card` → 123, `refactor/4249-x` → 4249.
-# Anything else → empty. session-log.sh mirrors this pattern in python: change both.
+# Anything else → empty. hooklib.py mirrors this pattern in python: change both.
 harness_item() {
   local branch
   branch=$(git -C "${1:-${CLAUDE_PROJECT_DIR:-.}}" symbolic-ref --short HEAD 2>/dev/null) || return 0
