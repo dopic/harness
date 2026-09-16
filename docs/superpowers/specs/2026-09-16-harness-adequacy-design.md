@@ -1,7 +1,7 @@
 # Harness adequacy roadmap — design
 
-**Date:** 2026-09-16 · **Status:** Approved design, nothing implemented · **Target:** the
-core (`core/` + `installer/`), i.e. every repo that installs the harness.
+**Date:** 2026-09-16 · **Status:** Approved design · SP0 implemented, SP1–SP4 design only ·
+**Target:** the core (`core/` + `installer/`), i.e. every repo that installs the harness.
 
 ## Why
 
@@ -72,12 +72,17 @@ the harness loads on every turn or every dispatch:
 
 - the compiled `CLAUDE.md`;
 - the largest compiled agent file (preamble + body), with every stack compiled;
+- the `description:` of every compiled agent (loaded in the main session on every turn);
 - the `description:` of every skill and command (these are matched on every turn).
 
 **Budget:** measured in characters (a stable proxy for tokens; no tokenizer dependency;
-lines added nothing characters don't already catch). The ceiling is the size at the time SP0 lands plus ~10% headroom, written as
-constants in the test. Raising a ceiling is a deliberate, reviewed change in its own
-commit — the point is that growth is a decision, never a side effect.
+lines added nothing characters don't already catch). The ceiling is the size at the time
+SP0 lands plus ~10% headroom, written as constants in the test. Raising a ceiling is a
+deliberate, reviewed change in its own commit — the point is that growth is a decision,
+never a side effect.
+
+Known exclusion: the SessionStart hook's stdout (`core/hooks/session-context.sh`, ~340
+chars) is not measured; it is small and rarely changes.
 
 **Done when:** the test passes on the current core and fails when any measured artifact
 exceeds its ceiling.
@@ -142,7 +147,7 @@ gate. One proposal per run keeps the loop from generating a backlog nobody triag
   does not change the exit code.
 - `/retro` against a fixture with synthetic upstream data and logs produces the report
   and exactly one proposed item.
-- SP0 budget holds.
+- SP0 budget holds without raising a ceiling, or with a ceiling commit of its own.
 
 ---
 
@@ -162,7 +167,8 @@ gate. One proposal per run keeps the loop from generating a backlog nobody triag
   skill, not in agent preambles.
 
 **Done when:** `doctor` passes for a suite protecting an Accepted ADR and fails for a
-missing or Superseded one; the schema example documents `protects`; SP0 budget holds.
+missing or Superseded one; the schema example documents `protects`; SP0 budget holds
+without raising a ceiling, or with a ceiling commit of its own.
 
 ---
 
@@ -200,7 +206,8 @@ rebuild).
 
 **Done when:** hook tests cover add (blocked), remove-and-move (allowed), reads/queries
 containing the label (allowed), the marker (blocked); the orchestrator and `/triage` texts
-cover the wait; SP0 budget holds.
+cover the wait; SP0 budget holds without raising a ceiling, or with a ceiling commit of
+its own.
 
 ---
 
@@ -213,7 +220,7 @@ Mirroring the expired-toggle check:
 - an `Accepted` ADR under `architecture.adr_dir` whose `**Review by:**` date is past;
 - a risk-acceptance block whose `**Re-read on**` date is past.
 
-Both fail `doctor`, listing the ADRs.
+Both fail `doctor`, listing the offending ADRs and risk-acceptance blocks.
 
 ### Session continuity in `/dev`
 
@@ -226,8 +233,10 @@ Two short instructions for the orchestrator, applied to whoever it dispatches:
 
 State stays upstream; no local progress file.
 
-**Done when:** `doctor` tests cover past, future and Superseded ADRs; the `/dev` and
-orchestrator texts carry the routine; SP0 budget holds.
+**Done when:** `doctor` tests cover past, future and Superseded ADRs, and a past
+`**Re-read on**` date on a risk-acceptance block; the `/dev` and orchestrator texts carry
+the routine; SP0 budget holds without raising a ceiling, or with a ceiling commit of its
+own.
 
 ---
 
@@ -237,6 +246,6 @@ orchestrator texts carry the routine; SP0 budget holds.
 - 2 new hooks (`session_log`, `protect_gates`); 3 existing hooks gain a log line
 - 1 new command (`/retro`); 1 new recipe per provider adapter
 - 3 new `doctor` checks
-- ~8 lines across rules and agent texts
+- ~15–20 lines across rules and agent texts, mostly in on-demand rule skills
 
 Zero new agents, zero new gate labels, zero new `harness.yaml` sections.

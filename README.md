@@ -128,9 +128,10 @@ Three deliberate choices in them, so they don't get "fixed" later:
 - **No `ruff format`.** This codebase is hand-aligned; the formatter would flatten it.
   Adopting one is the owner's call, in its own commit.
 - **The compiled context has a budget** (`installer/tests/test_context_budget.py`):
-  `CLAUDE.md`, the largest agent, and the sum of skill and command descriptions, in
-  characters. They are loaded on every turn or dispatch, so growth is paid on every
-  item. A breach fails the suite; raising a ceiling is a commit of its own.
+  `CLAUDE.md`, the largest agent, the sum of skill and command descriptions, and the sum
+  of every compiled agent's `description:`, in characters. They are loaded on every turn
+  or dispatch, so growth is paid on every item. A breach fails the suite; raising a
+  ceiling is a commit of its own.
 
 Per-repo customization goes in `.harness/overrides/` (rules appended after core rules;
 overrides win). `harness update` recompiles from the current core without touching
@@ -207,7 +208,7 @@ a bad hand-merge would otherwise remove a guard silently.
 
 One version for the whole repo: `core/VERSION` and the `harness-cli` package
 (`harness_cli.__version__`, which `pyproject.toml` reads dynamically) are **bumped
-together**. Bump both on any change to `core/` or to the installer.
+together**. Bump both on any change to `core/` or to `harness_cli.py`.
 
 `harness --version` prints both and flags a mismatch — the case that actually bites is
 an installer change you did not `pipx reinstall`, since `core/` is read live from the

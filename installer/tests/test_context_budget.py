@@ -31,18 +31,22 @@ BUDGET = {
     "CLAUDE.md": 2000,       # loaded on every turn
     "agent": 3200,           # the largest agent file: what one dispatch opens
     "descriptions": 2300,    # every skill + command description, matched on every turn
+    "agent descriptions": 2750,  # every subagent description: in the main session, every turn
 }
 
 # Every stack, so the largest engineer-<stack> agent is the one measured.
 FULL_CONFIG = {"provider": {"kind": "github", "organization": "me", "repository": "r"},
-               "stacks": ["javascript", "csharp", "python", "rust"],
+               "stacks": sorted(p.stem for p in (ROOT / "core/stacks").glob("*.md")),
                "commands": {"lint": "x"}}
 
 
 def measure(repo):
-    agents = {p.name: len(p.read_text())
-              for p in (repo / ".claude/agents").glob("*.md")}
+    agent_texts = {p: p.read_text()
+                   for p in (repo / ".claude/agents").glob("*.md")}
+    agents = {p.name: len(text) for p, text in agent_texts.items()}
     largest = max(agents, key=agents.get)
+    agent_descriptions = sum(len(split_frontmatter(text)[0]["description"])
+                             for text in agent_texts.values())
     described = sorted((repo / ".claude/skills").glob("harness-*/SKILL.md")) \
         + sorted((repo / ".claude/commands").glob("*.md"))
     descriptions = sum(len(split_frontmatter(p.read_text())[0]["description"])
@@ -51,12 +55,15 @@ def measure(repo):
         "CLAUDE.md": (len((repo / "CLAUDE.md").read_text()), "CLAUDE.md"),
         "agent": (agents[largest], largest),
         "descriptions": (descriptions, f"{len(described)} skills and commands"),
+        "agent descriptions": (agent_descriptions, f"{len(agent_texts)} agents"),
     }
 
 
 def test_the_compiled_context_stays_within_its_budget(tmp_path):
     compile_claude_code(ROOT, tmp_path, FULL_CONFIG)
-    breaches = over_budget(measure(tmp_path), BUDGET)
+    sizes = measure(tmp_path)
+    assert sizes.keys() == BUDGET.keys()
+    breaches = over_budget(sizes, BUDGET)
     assert not breaches, (
         "the always-loaded harness context grew past its budget:\n  "
         + "\n  ".join(breaches)
