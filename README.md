@@ -59,6 +59,7 @@ harness provider-setup              # GitHub/GitLab only: creates the harness:*,
                                     # routing labels upstream (idempotent; --dry-run to preview)
 harness install --tool claude-code  # compiles core → CLAUDE.md, .claude/…, lefthook.yml
 harness doctor                      # config, provider auth, labels, drift checks
+harness retro --days 30             # hook firings by rule + cost per item, as JSON (/retro reads it)
 ```
 
 `init` defaults to `--provider azure-devops`; `provider-setup` is a no-op there (work

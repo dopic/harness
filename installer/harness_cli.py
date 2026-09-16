@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""harness CLI — init | install | update | doctor.
+"""harness CLI — init | install | update | doctor | retro.
 
 Compiles the tool-agnostic core/ into a target tool's format (currently: claude-code).
 The core is the single source of truth; compiled artifacts are build output and are
@@ -14,9 +14,10 @@ import os
 import re
 import shlex
 import shutil
+import statistics
 import subprocess
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
@@ -1328,6 +1329,82 @@ def cmd_doctor(args: argparse.Namespace) -> None:
     sys.exit(1 if failures else 0)
 
 
+# ---------------------------------------------------------------- retro
+
+# Relative cost of one token of each kind — the ratios Anthropic prices by, so items
+# compare by what they cost rather than by a raw count cache reads would dominate.
+COST_WEIGHTS = {"input": 1.0, "cache_write": 1.25, "cache_read": 0.1, "output": 5.0}
+OUTLIER_FACTOR = 3
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    """Every well-formed object in a log file. A torn last line from an interrupted
+    write is the normal case for an append-only log, not an error."""
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def cost_units(tokens: dict) -> float:
+    return sum(w * float(tokens.get(k) or 0) for k, w in COST_WEIGHTS.items())
+
+
+def retro_summary(sensors: list[dict], sessions: list[dict], since: str) -> dict:
+    """What `/retro` reads instead of counting by itself: hook firings by rule, and the
+    cost of each item with the ones far above the window's median flagged."""
+    firings: dict[tuple[str, str], dict] = {}
+    for row in sensors:
+        if str(row.get("ts", "")) < since:
+            continue
+        key = (str(row.get("hook")), str(row.get("rule")))
+        f = firings.setdefault(key, {"hook": key[0], "rule": key[1], "count": 0,
+                                     "items": set()})
+        f["count"] += 1
+        if row.get("item"):
+            f["items"].add(str(row["item"]))
+
+    latest: dict[str, dict] = {}   # totals are cumulative per session: the last line wins
+    for row in sessions:
+        if str(row.get("ts", "")) >= since and row.get("session"):
+            latest[str(row["session"])] = row
+    items: dict[str, dict] = {}
+    for row in latest.values():
+        name = str(row["item"]) if row.get("item") else None
+        it = items.setdefault(name or "", {"item": name, "sessions": 0, "cost_units": 0.0})
+        it["sessions"] += 1
+        it["cost_units"] += cost_units(row.get("tokens") or {})
+
+    bound = [it["cost_units"] for it in items.values() if it["item"]]
+    median = statistics.median(bound) if bound else None
+    for it in items.values():
+        it["cost_units"] = round(it["cost_units"], 1)
+        it["outlier"] = bool(it["item"] and median and
+                             it["cost_units"] > OUTLIER_FACTOR * median)
+    return {
+        "since": since,
+        "firings": sorted(({**f, "items": sorted(f["items"])} for f in firings.values()),
+                          key=lambda f: (-f["count"], f["hook"], f["rule"])),
+        "items": sorted(items.values(), key=lambda it: -it["cost_units"]),
+        "median_cost_units": round(median, 1) if median is not None else None,
+    }
+
+
+def cmd_retro(args: argparse.Namespace) -> None:
+    repo = Path(args.repo).resolve()
+    since = (date.today() - timedelta(days=args.days)).isoformat()
+    log = repo / LOG_DIR
+    print(json.dumps(retro_summary(read_jsonl(log / "sensors.jsonl"),
+                                   read_jsonl(log / "sessions.jsonl"), since), indent=2))
+
+
 # ---------------------------------------------------------------- main
 
 def main() -> None:
@@ -1365,6 +1442,10 @@ def main() -> None:
 
     p = sub.add_parser("doctor", help="config, auth, drift and contract checks")
     p.set_defaults(fn=cmd_doctor)
+
+    p = sub.add_parser("retro", help="aggregate the local sensor and session logs (JSON)")
+    p.add_argument("--days", type=int, default=30, help="window, in days (default: 30)")
+    p.set_defaults(fn=cmd_retro)
 
     args = ap.parse_args()
     args.fn(args)
