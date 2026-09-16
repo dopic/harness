@@ -621,9 +621,11 @@ def compile_claude_code(harness_root: Path, repo: Path,
     # -- Claude Code hooks (deterministic enforcement)
     hooks_cfg = cfg.get("hooks") or {}
     hooks_dir = core / "hooks"
-    for p in sorted(hooks_dir.glob("*.sh")):
+    # the scripts, plus hooklib.py their python parts import
+    for p in sorted([*hooks_dir.glob("*.sh"), *hooks_dir.glob("*.py")]):
         write(f".claude/harness/hooks/{p.name}", p.read_text())
-        (repo / f".claude/harness/hooks/{p.name}").chmod(0o755)
+        if p.suffix == ".sh":
+            (repo / f".claude/harness/hooks/{p.name}").chmod(0o755)
 
     settings_hooks: dict = {}
     for event, script, matcher in wanted_hooks(hooks_cfg):

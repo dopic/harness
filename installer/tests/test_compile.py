@@ -207,3 +207,9 @@ def test_the_gitignore_line_is_added_once_and_the_rest_is_left_alone(tmp_path, b
         (tmp_path / ".gitignore").write_text(before)
     ensure_gitignored(tmp_path, ".harness/log/")
     assert (tmp_path / ".gitignore").read_text() == after
+
+
+def test_the_hooks_python_library_is_compiled_next_to_the_scripts(compiled):
+    repo, files = compiled
+    lib = repo / ".claude/harness/hooks/hooklib.py"
+    assert lib in files and "def item_from_branch" in lib.read_text()

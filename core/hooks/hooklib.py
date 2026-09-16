@@ -1,0 +1,68 @@
+"""Shared by the python parts of the hooks (session-log.sh, budget-guard.sh). Standard
+library only: the hooks run with the system python3, outside any virtualenv."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+# The pair of harness_item in sensor-log.sh — `[<type>/]<item-id>-<slug>`: change both.
+BRANCH = re.compile(r"^([a-z]+/)?(AB)?([0-9]+)-")
+FIELDS = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
+          "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
+
+
+def item_from_branch(branch: str | None) -> str | None:
+    hit = BRANCH.match(branch or "")
+    return hit.group(3) if hit else None
+
+
+def transcripts(transcript_path: str, session: str) -> list[Path]:
+    """The session's main transcript plus every subagent transcript it dispatched."""
+    main = Path(transcript_path)
+    return [main] + sorted((main.parent / session / "subagents").glob("*.jsonl"))
+
+
+def read_new_lines(path: Path, offset: int = 0) -> tuple[list[dict], int]:
+    """Complete JSON lines from `offset` on, and the offset after the last complete one.
+    A line still being written (no newline yet) is left for the next read."""
+    try:
+        with path.open("rb") as f:
+            f.seek(offset)
+            chunk = f.read()
+    except OSError:
+        return [], offset
+    end = chunk.rfind(b"\n") + 1
+    rows = []
+    for raw in chunk[:end].splitlines():
+        try:
+            row = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows, offset + end
+
+
+def add_usage(rows: list[dict], source: str, seen: dict, fallback_item: str | None) -> None:
+    """Record each response's usage once, against the item of the branch it was written on.
+    A response is written as several entries repeating the same usage block, so `seen` is
+    keyed by (transcript, message id): summing entries would count it two or three times.
+    Entries with no branch take `fallback_item` (the item of the session's cwd)."""
+    for e in rows:
+        m = e.get("message")
+        if e.get("type") != "assistant" or not isinstance(m, dict) or not m.get("usage"):
+            continue
+        branch = e.get("gitBranch")
+        item = item_from_branch(branch) if isinstance(branch, str) and branch else fallback_item
+        u = m["usage"]
+        seen[f"{source}|{m.get('id')}"] = [item] + [int(u.get(v) or 0) for v in FIELDS.values()]
+
+
+def tokens_by_item(seen: dict) -> dict:
+    out: dict = {}
+    for item, *counts in seen.values():
+        t = out.setdefault(item, dict.fromkeys(FIELDS, 0))
+        for k, c in zip(FIELDS, counts):
+            t[k] += c
+    return out
