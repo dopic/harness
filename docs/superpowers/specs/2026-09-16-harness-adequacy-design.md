@@ -1,6 +1,7 @@
 # Harness adequacy roadmap — design
 
-**Date:** 2026-09-16 · **Status:** Approved design · SP0 and SP1 implemented, SP2–SP5
+**Date:** 2026-09-16 · **Status:** Approved design · SP0, SP1 and SP5 pillar 3
+implemented; rest of SP5 in progress (owner runbook in `docs/superpowers/plans/`); SP2–SP4
 design only · **Target:** the core (`core/` + `installer/`), i.e. every repo that installs
 the harness.
 
